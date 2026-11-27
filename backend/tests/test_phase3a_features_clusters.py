@@ -1,12 +1,17 @@
 """Known-answer entity and feature tests without label access."""
 
 import json
+from hashlib import sha256
 from pathlib import Path
 
 import numpy as np
 import polars as pl
 from app.main import app
-from app.ml.clustering import build_entity_clusters, inferred_change_links
+from app.ml.clustering import (
+    build_entity_clusters,
+    inferred_change_links,
+    similar_entity_suggestions,
+)
 from app.ml.features import (
     ADDITIONAL_FEATURE_NAMES,
     NUMERICAL_FEATURE_NAMES,
@@ -28,12 +33,16 @@ def _entity_fixture(root: Path) -> None:
         ("mix", "ddddd"),
         ("other", "ccccc"),
         ("other", "eeeee"),
+        ("follow", "out1"),
     ]
     pl.DataFrame(
         {"txid": [row[0] for row in rows], "wallet_address": [row[1] for row in rows]}
     ).write_parquet(paths["tx_inputs"])
     pl.DataFrame(
-        {"txid": ["normal", "mix", "other"], "wallet_address": ["out1", "out2", "out3"]}
+        {
+            "txid": ["normal", "mix", "other", "follow"],
+            "wallet_address": ["out1", "out2", "out3", "out3"],
+        }
     ).write_parquet(paths["tx_outputs"])
     addresses = sorted({row[1] for row in rows} | {"out1", "out2", "out3"})
     pl.DataFrame(
@@ -47,9 +56,9 @@ def _entity_fixture(root: Path) -> None:
     ).write_parquet(paths["wallets"])
     pl.DataFrame(
         {
-            "txid": ["normal", "mix", "other"],
-            "ASN": ["AS1", "AS2", "AS3"],
-            "geo_country": ["US", "GB", "CA"],
+            "txid": ["normal", "mix", "other", "follow"],
+            "ASN": ["AS1", "AS2", "AS3", "AS1"],
+            "geo_country": ["US", "GB", "CA", "US"],
         }
     ).write_parquet(paths["network_observations"])
 
@@ -78,6 +87,15 @@ def test_union_find_excludes_coinjoin_and_is_deterministic(tmp_path: Path):
     )
     again, _ = build_entity_clusters(tmp_path, [coinjoin])
     assert assignments.sort("wallet_address").equals(again.sort("wallet_address"))
+    suggestions = similar_entity_suggestions(
+        lookup["aaaaa"], assignments, tmp_path, top_n=2
+    )
+    assert suggestions and all(
+        item["evidence_type"] == "inferred" for item in suggestions
+    )
+    assert suggestions == similar_entity_suggestions(
+        lookup["aaaaa"], assignments, tmp_path, top_n=2
+    )
 
 
 def test_known_feature_values_and_ground_truth_isolation(tmp_path: Path, monkeypatch):
@@ -129,6 +147,20 @@ def test_known_feature_values_and_ground_truth_isolation(tmp_path: Path, monkeyp
         .astype(float)
     )
     assert np.isfinite(matrix).all()
+    digest = sha256(
+        json.dumps(
+            features.sort("wallet_address").to_dicts(), sort_keys=True, default=str
+        ).encode()
+    ).hexdigest()
+    repeat = extract_wallet_features(data)
+    assert (
+        digest
+        == sha256(
+            json.dumps(
+                repeat.sort("wallet_address").to_dicts(), sort_keys=True, default=str
+            ).encode()
+        ).hexdigest()
+    )
 
 
 def test_new_entity_and_pattern_api_bounds():
