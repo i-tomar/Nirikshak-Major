@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "peeling_min_length": 4,
+  "peeling_dominant_ratio": 0.7,
+  "peeling_max_gap_seconds": 3600,
+  "coinjoin_min_inputs": 3,
+  "coinjoin_min_outputs": 3,
+  "coinjoin_equal_outputs": 2,
+  "rapid_max_gap_seconds": 90,
+  "rapid_min_hops": 3,
+  "fanin_min_sources": 5,
+  "fanout_min_destinations": 5,
+  "burst_min_transactions": 8,
+  "activity_window_seconds": 300
+}
