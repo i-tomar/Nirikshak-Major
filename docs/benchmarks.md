@@ -18,3 +18,17 @@ Measured on 27 November 2026 with `backend/scripts/benchmark_ingest.py`. The scr
 | Docker Linux, 12 GB limit | 1,000,000 | XML | 573,345,829 | 9.052 | 40.249 | 2,205.1 | 1,000,000 | 0 |
 
 Five million rows were not run. The measured one million row case was below the configured 12 GB container memory limit for each format. This measures the data ingestion path, not the subsequent graph or ML analysis runtime.
+
+## Phase 3A full-stage benchmark
+
+Measured on 28 November 2026 with `docker compose run --rm backend python scripts/benchmark_phase3a.py --rows 1000000` using the 1M-row CSV generator. The script verified exactly 1,000,000 valid transactions, 200,000 wallets, 200,000 common-input entity clusters, six behavioral groups and zero pattern candidates in this deliberately regular workload. It did not sample rows. All stages completed under the configured 12 GiB container limit. Linux `ru_maxrss` recorded the **whole process peak of 6,339.6 MiB**, including source generation and ingestion; its per-stage readings are cumulative upper bounds, not independent stage peaks.
+
+| Stage | Elapsed seconds | Cumulative process peak MiB |
+| --- | ---: | ---: |
+| Ingestion, including correlation | 60.134 | 6,339.6 |
+| Six pattern detectors | 2.812 | 6,339.6 |
+| Common-input entity clustering | 1.159 | 6,339.6 |
+| Extended wallet features | 2.057 | 6,339.6 |
+| Existing behavioral KMeans clustering | 2.430 | 6,339.6 |
+
+The 1M-row workload has one input and one output per transaction and repeated source wallets; it tests complete scans and clustering at scale, but yields no positive patterns. Positive detector recall is measured separately against a 1,000-row seeded profile in backend tests. An attempted second Docker run with additional high-frequency RSS sampling did not finish after 14 minutes despite no OOM event, so it was stopped and is not used as a timing result. The first complete run above is the benchmark evidence; independent per-stage peak RAM remains unmeasured.
