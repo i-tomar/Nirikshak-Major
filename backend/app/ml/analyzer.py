@@ -1,5 +1,6 @@
 """Run and publish the offline wallet analysis."""
 
+import json
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -8,8 +9,13 @@ from time import perf_counter
 
 import polars as pl
 from app.ml.anomaly import AnomalyModel
-from app.ml.clustering import run_behavioral_clustering
+from app.ml.clustering import (
+    build_entity_clusters,
+    inferred_change_links,
+    run_behavioral_clustering,
+)
 from app.ml.features import extract_wallet_features
+from app.ml.patterns import detect_patterns, pattern_membership
 from app.ml.risk import rank_leads
 from app.schemas.analysis import AnalysisStatusResponse, AnalysisSummary
 
@@ -47,11 +53,41 @@ def run_full_analysis() -> AnalysisSummary:
     with ANALYSIS_LOCK, TemporaryDirectory(dir=ANALYSIS_DIR.parent) as tmp:
         start = perf_counter()
         staged = get_analysis_paths(Path(tmp))
-        features = extract_wallet_features()
+        patterns = detect_patterns()
+        entity_assignments, entity_profiles = build_entity_clusters(patterns=patterns)
+        features = extract_wallet_features(
+            entity_assignments=entity_assignments,
+            entity_profiles=entity_profiles,
+            membership=pattern_membership(patterns),
+        )
         if features.is_empty():
             raise ValueError("The normalized dataset contains no wallets")
         anomalies = AnomalyModel().fit_score(features)
-        leads = rank_leads(features, anomalies)
+        entity_profiles = entity_profiles.join(
+            anomalies.select("wallet_address", "anomaly_score")
+            .join(entity_assignments, on="wallet_address")
+            .group_by("entity_cluster_id")
+            .agg(pl.col("anomaly_score").mean().alias("mean_anomaly_score")),
+            on="entity_cluster_id",
+            how="left",
+        )
+        leads = rank_leads(features, anomalies).with_columns(
+            pl.coalesce(
+                *[
+                    pl.when(pl.col(f"pattern_{kind}") > 0)
+                    .then(pl.lit(kind))
+                    .otherwise(None)
+                    for kind in (
+                        "peeling",
+                        "coinjoin",
+                        "fanin",
+                        "fanout",
+                        "multihop",
+                        "burst",
+                    )
+                ]
+            ).alias("pattern_name")
+        )
         median_count = float(str(features["transaction_count"].median() or 0.0))
         leads = (
             leads.with_row_index("rank", offset=1)
@@ -91,6 +127,42 @@ def run_full_analysis() -> AnalysisSummary:
             ("leads", leads),
         ):
             table.write_parquet(staged[name], compression="zstd")
+        pl.DataFrame(
+            [
+                {
+                    "pattern_id": item.pattern_id,
+                    "pattern_type": item.pattern_type,
+                    "member_txids": item.member_txids,
+                    "member_addresses": item.member_addresses,
+                    "parameters_json": json.dumps(item.parameters, sort_keys=True),
+                    "confidence": item.confidence,
+                    "evidence_type": item.evidence_type,
+                    "chain_length": item.chain_length,
+                    "total_peeled": item.total_peeled,
+                }
+                for item in patterns
+            ],
+            schema={
+                "pattern_id": pl.String,
+                "pattern_type": pl.String,
+                "member_txids": pl.List(pl.String),
+                "member_addresses": pl.List(pl.String),
+                "parameters_json": pl.String,
+                "confidence": pl.Float64,
+                "evidence_type": pl.String,
+                "chain_length": pl.Int64,
+                "total_peeled": pl.Float64,
+            },
+        ).write_parquet(Path(tmp) / "patterns.parquet", compression="zstd")
+        entity_assignments.write_parquet(
+            Path(tmp) / "entity_assignments.parquet", compression="zstd"
+        )
+        entity_profiles.write_parquet(
+            Path(tmp) / "entity_profiles.parquet", compression="zstd"
+        )
+        inferred_change_links().write_parquet(
+            Path(tmp) / "inferred_change_links.parquet", compression="zstd"
+        )
         clustering_start = perf_counter()
         profiles, assignments = run_behavioral_clustering(features, leads=leads)
         clustering_ms = 1000 * (perf_counter() - clustering_start)
@@ -119,7 +191,14 @@ def run_full_analysis() -> AnalysisSummary:
         )
         staged["summary"].write_text(summary.model_dump_json(), encoding="utf-8")
         ANALYSIS_DIR.mkdir(parents=True, exist_ok=True)
-        for filename in ("wallet_clusters.parquet", "cluster_profiles.json"):
+        for filename in (
+            "wallet_clusters.parquet",
+            "cluster_profiles.json",
+            "patterns.parquet",
+            "entity_assignments.parquet",
+            "entity_profiles.parquet",
+            "inferred_change_links.parquet",
+        ):
             (Path(tmp) / filename).replace(ANALYSIS_DIR / filename)
         for key, path in staged.items():
             path.replace(paths[key])

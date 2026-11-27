@@ -11,6 +11,7 @@ from app.routers import (
     graph,
     investigations,
     models,
+    patterns,
     stats,
 )
 from fastapi import FastAPI, Request
@@ -60,6 +61,7 @@ app.include_router(
     correlations.router, prefix="/api/correlations", tags=["Correlations"]
 )
 app.include_router(models.router, prefix="/api/model", tags=["Model Analytics"])
+app.include_router(patterns.router, prefix="/api/patterns", tags=["Patterns"])
 
 
 @app.get("/")
