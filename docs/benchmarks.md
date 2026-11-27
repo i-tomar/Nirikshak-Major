@@ -21,7 +21,7 @@ Five million rows were not run. The measured one million row case was below the 
 
 ## Phase 3A full-stage benchmark
 
-Measured on 28 November 2026 with `docker compose run --rm backend python scripts/benchmark_phase3a.py --rows 1000000` using the 1M-row CSV generator. The script verified exactly 1,000,000 valid transactions, 200,000 wallets, 200,000 common-input entity clusters, six behavioral groups and zero pattern candidates in this deliberately regular workload. It did not sample rows. All stages completed under the configured 12 GiB container limit. Linux `ru_maxrss` recorded the **whole process peak of 6,339.6 MiB**, including source generation and ingestion; its per-stage readings are cumulative upper bounds, not independent stage peaks.
+Measured on 28 November 2026 with `docker compose run --rm backend python scripts/benchmark_phase3a.py --rows 1000000` using the 1M-row CSV generator. The script verified exactly 1,000,000 valid transactions, 200,000 wallets, 200,000 common-input entity clusters, six behavioral groups and zero pattern candidates in this deliberately regular workload. The core scans, entity clustering and KMeans fit used all rows; the pre-existing silhouette diagnostic samples at most 2,000 wallets and is not used to fit clusters. All stages completed under the configured 12 GiB container limit. Linux `ru_maxrss` recorded the **whole process peak of 6,339.6 MiB**, including source generation and ingestion; its per-stage readings are cumulative upper bounds, not independent stage peaks.
 
 | Stage | Elapsed seconds | Cumulative process peak MiB |
 | --- | ---: | ---: |
