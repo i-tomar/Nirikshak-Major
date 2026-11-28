@@ -32,3 +32,16 @@ Measured on 28 November 2026 with `docker compose run --rm backend python script
 | Existing behavioral KMeans clustering | 2.430 | 6,339.6 |
 
 The 1M-row workload has one input and one output per transaction and repeated source wallets; it tests complete scans and clustering at scale, but yields no positive patterns. Positive detector recall is measured separately against a 1,000-row seeded profile in backend tests. An attempted second Docker run with additional high-frequency RSS sampling did not finish after 14 minutes despite no OOM event, so it was stopped and is not used as a timing result. The first complete run above is the benchmark evidence; independent per-stage peak RAM remains unmeasured.
+
+## Phase 2B isolated correlation benchmark
+
+Measured 29 November 2026 in fresh offline Docker containers with a 12 GiB memory and swap limit. The same complete Phase 1 CSV generator produced 1,000,000 valid rows and zero rejected rows. Correlation alone was timed after normalization. Linux `ru_maxrss` measures process peak, while cgroup `memory.peak` includes the container. The baseline came from the cached Phase 3A image. The hardened run mounted the changed application and config read-only. No row sampling was used.
+
+| Version | TXID | Shared IP | Shared ASN | First relay | Total | Correlation s | Process peak MiB | Container peak MiB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Phase 2 baseline | 6,000,000 | 4,000,000 | 2,000,000 | 2,000,000 | 14,000,000 | 84.942 | 6,587.4 | 7,257.3 |
+| Phase 2B | 6,000,000 | 0 | 0 | 2,000,000 | 8,000,000 | 45.508 | 6,102.9 | 6,156.9 |
+
+All 250 source IPs and the destination IP, plus the fixture ASN, exceeded the chosen hub thresholds, so this fixture emitted no shared infrastructure spokes. Its run summary records 4,000,000 suppressed shared IP rows and 2,000,000 suppressed shared ASN rows. The exact TXID and first relay evidence remains present. The measured 6,156.9 MiB container peak is below the 12 GiB limit.
+
+The 5,000-transaction seeded fixture has 710 IPs and 16 ASNs. Distinct-wallet counts per IP have max 99, nearest-rank p99 85 and median 41. Per ASN they have max 1,114, nearest-rank p99 1,114 and median 845. The top 1% means the highest eight IPs and highest one ASN, rounding group counts upward. Before hardening they produced 737 of 28,660 shared IP rows (2.57%) and 1,479 of 14,330 shared ASN rows (10.32%). After hardening they produced 32 of 18,994 shared IP rows (0.17%) and 0 of 254 shared ASN rows (0%). Total seeded output fell from 100,310 to 76,568 rows. Baseline and hardened isolated runs took 0.329 and 0.512 seconds respectively, with process peaks of 400.2 and 267.4 MiB. The seeded metrics were computed from the saved normalized fixture and correlation Parquet, with all groups retained in the denominator.
