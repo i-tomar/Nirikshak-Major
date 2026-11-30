@@ -30,6 +30,8 @@ Product principle: *turn a huge graph into a small set of ranked, explainable, h
 
 Provide **both** `Makefile` and `tasks.ps1` with identical targets (`setup test check seed run evaluate real-eval security`). On Windows the developer runs `.\tasks.ps1 check`. `check` runs: backend import test; `pytest -q`; `scripts/verify_phase*.py` that apply; `ruff` and `mypy` on changed Python; `bandit -r backend/app`; `pip-audit`; frontend `npm run lint`, `npm run build`, `npm audit --omit=dev`; **the backend test suite again inside the Docker image** (`docker compose run --rm backend pytest -q`) so Windows-only passes cannot hide Linux failures; plus the gate commands in the Phase file. Fail on HIGH/CRITICAL audit findings unless justified in `docs/DECISIONS.md`. Paste real outputs into the phase report.
 
+Network rule clarification: the "no outbound network" rule applies to the application at runtime and to its tests. Development tooling (pip install, pip-audit, npm audit, docker build, image pulls) MAY use the network. If your sandbox has no network and one of these steps cannot run, do NOT mark the phase green and do NOT report it as a code failure: record it as "BLOCKED: network" in docs/BLOCKERS.md, finish everything else, commit, and stop without merging or tagging. I will run the blocked steps locally with internet.
+
 ## 1.5 Decisions, blockers, honesty
 
 - Ambiguity: choose the safest option, proceed, log it in `docs/DECISIONS.md` (decision, reason, alternative). Stop and ask only if continuing would be unsafe or destroy work.
