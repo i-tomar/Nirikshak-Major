@@ -16,6 +16,7 @@ services:
     volumes:
       - data:/app/data
       - models:/app/models
+      - ./backend/models/phase3b:/app/verified_models:ro
       - cases:/app/cases
       - ./backend/data/external:/app/data/external:ro
       - ./backend/data/geoip:/app/data/geoip:ro

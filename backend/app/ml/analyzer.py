@@ -1,6 +1,7 @@
 """Run and publish the offline wallet analysis."""
 
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -16,7 +17,10 @@ from app.ml.clustering import (
 )
 from app.ml.features import extract_wallet_features
 from app.ml.patterns import detect_patterns, pattern_membership
-from app.ml.risk import rank_leads
+from app.ml.propagation import configured_seeds, propagate_risk, typed_wallet_edges
+from app.ml.risk import rank_leads, score_priority
+from app.ml.supervised import file_sha256, load_supervised, score_supervised
+from app.pipeline.storage import get_parquet_paths
 from app.schemas.analysis import AnalysisStatusResponse, AnalysisSummary
 
 ANALYSIS_DIR = Path(__file__).resolve().parents[2] / "data" / "analysis"
@@ -88,6 +92,45 @@ def run_full_analysis() -> AnalysisSummary:
                 ]
             ).alias("pattern_name")
         )
+        normalized = get_parquet_paths()
+        model_location = os.environ.get("NIRIKSHAK_VERIFIED_MODEL_DIR")
+        probabilities = None
+        seeds = configured_seeds()
+        seed_source = "configured_watch_list"
+        if model_location:
+            model_dir = Path(model_location)
+            probabilities = score_supervised(
+                features, model_dir, normalized["transactions"]
+            )
+            if not seeds:
+                loaded = load_supervised(model_dir)
+                seeds = set(loaded["training_seeds"])
+                seed_source = "high_confidence_training_slice"
+        propagation = propagate_risk(
+            features.select("wallet_address"), typed_wallet_edges(), seeds
+        )
+        leads = score_priority(leads, probabilities, propagation)
+        dataset_hash = file_sha256(normalized["transactions"])
+        data_source = os.environ.get("NIRIKSHAK_DATA_SOURCE", "unlabelled_upload")
+        if model_location:
+            data_source = "synthetic"
+        run_id = dataset_hash[:16]
+        leads = leads.with_columns(
+            pl.lit(data_source).alias("data_source"),
+            pl.lit(dataset_hash).alias("dataset_sha256"),
+            pl.lit(seed_source).alias("propagation_seed_source"),
+            pl.lit("2b-1").alias("correlation_rule_version"),
+            pl.lit(run_id).alias("run_id"),
+            pl.struct(
+                dataset_sha256=pl.lit(dataset_hash),
+                model_version=pl.lit("3b-1"),
+                rule_version=pl.lit("2b-1"),
+                run_id=pl.lit(run_id),
+                data_source=pl.lit(data_source),
+            )
+            .struct.json_encode()
+            .alias("provenance_json"),
+        ).sort(["priority_score", "wallet_address"], descending=[True, False])
         median_count = float(str(features["transaction_count"].median() or 0.0))
         leads = (
             leads.with_row_index("rank", offset=1)
@@ -120,6 +163,19 @@ def run_full_analysis() -> AnalysisSummary:
                 )
             )
             .drop("reason")
+        )
+        (Path(tmp) / "anomaly_summary.json").write_text(
+            json.dumps(
+                {
+                    "detector_agreement_fraction": float(
+                        str(anomalies["detector_agreement"].mean())
+                    ),
+                    "isolation_outliers": int(anomalies["is_outlier"].sum()),
+                    "robust_outliers": int(anomalies["robust_is_outlier"].sum()),
+                },
+                sort_keys=True,
+            ),
+            encoding="utf-8",
         )
         for name, table in (
             ("features", features),
@@ -198,6 +254,7 @@ def run_full_analysis() -> AnalysisSummary:
             "entity_assignments.parquet",
             "entity_profiles.parquet",
             "inferred_change_links.parquet",
+            "anomaly_summary.json",
         ):
             (Path(tmp) / filename).replace(ANALYSIS_DIR / filename)
         for key, path in staged.items():
