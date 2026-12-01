@@ -1,5 +1,6 @@
 """Generate the canonical synthetic fixture and exercise the normal ingest pipeline."""
 
+import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -31,6 +32,7 @@ def main() -> None:
     if rejected or len(records) != len(transactions):
         raise ValueError("The generated fixture failed validation")
     save_normalized_tables(normalize_dataset(records))
+    os.environ["NIRIKSHAK_DATA_SOURCE"] = "synthetic"
     summary = run_full_analysis()
     _, graph = build_investigation_graph(force_rebuild=True)
     print(

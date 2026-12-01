@@ -1,0 +1,10 @@
+{
+  "hop_decay": 0.5,
+  "max_hops": 3,
+  "confidence_floor": 0.3,
+  "hub_degree_cap": 32,
+  "hub_influence_cap": 0.1,
+  "direct_weight": 1.0,
+  "inferred_weight": 0.55,
+  "contextual_weight": 0.2
+}

@@ -51,13 +51,25 @@ class AnomalyModel:
         (output / "model_card.json").write_text(json.dumps(metadata), encoding="utf-8")
         span = float(np.ptp(raw))
         scores = np.round((raw - raw.min()) / span, 4) if span else np.zeros_like(raw)
+        center = np.median(matrix, axis=0)
+        spread = np.median(np.abs(matrix - center), axis=0)
+        spread = np.where(spread > 0, spread, 1.0)
+        robust_raw = np.median(np.abs(matrix - center) / spread, axis=1)
+        robust_percentile = 100 * (rankdata(robust_raw) - 0.5) / len(matrix)
+        second_outlier = robust_percentile >= 100 * (1 - self.config.contamination)
+        forest_outlier = self.model.predict(matrix) == -1
         return features.select("wallet_address").with_columns(
             pl.Series("anomaly_score", scores),
             pl.Series(
                 "anomaly_percentile",
                 np.round(100 * (rankdata(raw) - 0.5) / len(raw), 2),
             ),
-            pl.Series("is_outlier", self.model.predict(matrix) == -1),
+            pl.Series("is_outlier", forest_outlier),
+            pl.Series("robust_anomaly_percentile", np.round(robust_percentile, 2)),
+            pl.Series("robust_is_outlier", second_outlier),
+            pl.Series(
+                "detector_agreement", (forest_outlier == second_outlier).astype(float)
+            ),
         )
 
     @classmethod
