@@ -28,23 +28,44 @@ class ModelFeaturesResponse(BaseModel):
     features: list[ModelFeatureImportance]
 
 
+class MetricInterval(BaseModel):
+    value: float | None
+    ci95: tuple[float, float] | None
+
+
+class EvaluationTable(BaseModel):
+    data_source: Literal["synthetic"]
+    test_wallet_count: int
+    test_positive_count: int
+    metrics: dict[str, MetricInterval]
+
+
+class EvaluationSeed(BaseModel):
+    data_source: Literal["synthetic"]
+    seed: int
+    n_transactions: int
+    test_positive_count: int
+    tables: dict[str, EvaluationTable]
+
+
+class EvaluationProfile(BaseModel):
+    data_source: Literal["synthetic"]
+    seeds: list[EvaluationSeed]
+    mean_spread: dict[str, dict[str, float | None]]
+
+
 class ModelMetricsResponse(BaseModel):
-    model_name: str
-    model_version: str
-    accuracy: float
-    precision: float
-    recall: float
-    f1_score: float
-    f1: float
-    roc_auc: float
-    train_samples: int
-    test_samples: int
-    total_samples: int
-    evaluated_at: str
-    evaluation_methodology: str
-    class_distribution: dict[str, int]
-    confusion_matrix: list[list[int]]
-    confusion_matrix_labels: list[str]
+    status: Literal["evaluated"]
+    data_source: Literal["synthetic"]
+    methodology: str
+    profiles: dict[str, EvaluationProfile]
+    sparse: dict[str, Any]
+    adversarial_transfer: dict[str, Any]
+    label_shuffle: dict[str, Any]
+    expansion_efficiency: dict[str, Any]
+    reproducibility: dict[str, Any]
+    scale: dict[str, Any]
+    real_public: dict[str, Any]
 
 
 class PendingEvaluation(BaseModel):
@@ -62,7 +83,24 @@ def get_model_metrics() -> ModelMetricsResponse | PendingEvaluation:
     report = DATA_DIR / "analysis" / "evaluation_report.json"
     if not report.is_file():
         return PendingEvaluation()
-    return ModelMetricsResponse.model_validate_json(report.read_bytes())
+    if report.stat().st_size > 5_000_000:
+        raise ValueError("Evaluation report exceeds response bound")
+    document = json.loads(report.read_text(encoding="utf-8"))
+    forbidden = {"label", "labels", "ground_truth", "wallet", "wallet_address",
+                 "address", "txid", "positive_wallets", "test_labels"}
+
+    def check_aggregate(value: Any) -> None:
+        if isinstance(value, dict):
+            if any(key in forbidden for key in value):
+                raise ValueError("Evaluation report contains row-level data")
+            for child in value.values():
+                check_aggregate(child)
+        elif isinstance(value, list):
+            for child in value:
+                check_aggregate(child)
+
+    check_aggregate(document)
+    return ModelMetricsResponse.model_validate(document)
 
 
 @router.get("/features", response_model=ModelFeaturesResponse)

@@ -55,18 +55,21 @@ def get_analysis_status() -> AnalysisStatusResponse:
     return AnalysisStatusResponse(has_analysis=True, **summary.model_dump())
 
 
-def run_full_analysis() -> AnalysisSummary:
+def run_full_analysis(stage_timings: dict[str, float] | None = None) -> AnalysisSummary:
     """Compute all outputs before replacing any previously published tables."""
     with ANALYSIS_LOCK, TemporaryDirectory(dir=ANALYSIS_DIR.parent) as tmp:
         start = perf_counter()
         staged = get_analysis_paths(Path(tmp))
         patterns = detect_patterns()
+        pattern_end = perf_counter()
         entity_assignments, entity_profiles = build_entity_clusters(patterns=patterns)
+        clustering_end = perf_counter()
         features = extract_wallet_features(
             entity_assignments=entity_assignments,
             entity_profiles=entity_profiles,
             membership=pattern_membership(patterns),
         )
+        features_end = perf_counter()
         if features.is_empty():
             raise ValueError("The normalized dataset contains no wallets")
         anomalies = AnomalyModel().fit_score(features)
@@ -114,6 +117,7 @@ def run_full_analysis() -> AnalysisSummary:
             features.select("wallet_address"), wallet_edges, seeds
         )
         leads = score_priority(leads, probabilities, propagation)
+        scoring_end = perf_counter()
         edge_table = (wallet_edges
             .join(features.select(pl.col("wallet_address").alias("source"),
                                   pl.col("last_seen").alias("source_last_seen")),
@@ -200,6 +204,7 @@ def run_full_analysis() -> AnalysisSummary:
             normalized, Path(model_location) if model_location else None,
             top_k=top_k, run_at=datetime.now(UTC).isoformat(),
         )
+        explanation_end = perf_counter()
         detail_table.write_parquet(Path(tmp) / "alert_details.parquet", compression="zstd")
         (Path(tmp) / "feature_importance.json").write_text(
             json.dumps({"model_file_sha256": (
@@ -317,4 +322,13 @@ def run_full_analysis() -> AnalysisSummary:
             (Path(tmp) / filename).replace(ANALYSIS_DIR / filename)
         for key, path in staged.items():
             path.replace(paths[key])
+        if stage_timings is not None:
+            stage_timings.update({
+                "patterns": pattern_end - start,
+                "clustering": clustering_end - pattern_end,
+                "features": features_end - clustering_end,
+                "scoring": scoring_end - features_end,
+                "explanation_and_evidence_top_k": explanation_end - scoring_end,
+                "publication_and_behavioral_groups": perf_counter() - explanation_end,
+            })
         return summary

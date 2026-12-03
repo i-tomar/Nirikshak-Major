@@ -76,6 +76,22 @@ def main() -> None:
         run("docker", "compose", "up", "--build")
     elif target == "security":
         security()
+    elif target == "evaluate":
+        run(PYTHON, "scripts/evaluate.py", cwd=BACKEND)
+        run("docker", "compose", "build", "backend")
+        try:
+            for rows in (100_000, 1_000_000):
+                run(
+                    "docker", "run", "--rm", "--network", "none",
+                    "--memory", "12g", "--memory-swap", "12g",
+                    "-v", f"phase7-scale-{rows}:/app/data",
+                    "-v", f"{ROOT / 'docs'}:/reports",
+                    "nirikshak-backend:latest", "python", "scripts/benchmark_phase7.py",
+                    "--rows", rows, "--output", f"/reports/phase7_scale_{rows}.json",
+                )
+        finally:
+            run("docker", "compose", "stop")
+        run(PYTHON, "scripts/finalize_evaluation.py", cwd=BACKEND)
     elif target == "check":
         steps = [
             ((PYTHON, "-c", "from app.main import app"), BACKEND),
