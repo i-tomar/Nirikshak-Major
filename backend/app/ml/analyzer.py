@@ -21,6 +21,7 @@ from app.ml.features import extract_wallet_features
 from app.ml.patterns import detect_patterns, pattern_membership
 from app.ml.propagation import configured_seeds, propagate_risk, typed_wallet_edges
 from app.ml.risk import rank_leads, score_priority
+from app.ml.sparse import build_dna_table
 from app.ml.supervised import file_sha256, load_supervised, score_supervised
 from app.pipeline.storage import get_parquet_paths
 from app.schemas.analysis import AnalysisStatusResponse, AnalysisSummary
@@ -108,10 +109,31 @@ def run_full_analysis() -> AnalysisSummary:
                 loaded = load_supervised(model_dir)
                 seeds = set(loaded["training_seeds"])
                 seed_source = "high_confidence_training_slice"
+        wallet_edges = typed_wallet_edges()
         propagation = propagate_risk(
-            features.select("wallet_address"), typed_wallet_edges(), seeds
+            features.select("wallet_address"), wallet_edges, seeds
         )
         leads = score_priority(leads, probabilities, propagation)
+        edge_table = (wallet_edges
+            .join(features.select(pl.col("wallet_address").alias("source"),
+                                  pl.col("last_seen").alias("source_last_seen")),
+                  on="source", how="left")
+            .join(features.select(pl.col("wallet_address").alias("target"),
+                                  pl.col("last_seen").alias("target_last_seen")),
+                  on="target", how="left")
+            .with_columns(pl.max_horizontal("source_last_seen", "target_last_seen")
+                          .alias("timestamp"),
+                          (pl.col("evidence_type") != "direct")
+                          .alias("shared_infrastructure"))
+            .sort(["source", "target", "evidence_type", "confidence"],
+                  descending=[False, False, False, True])
+            .with_row_index("edge_index")
+            .with_columns(pl.concat_str(pl.lit("edge:"), pl.col("edge_index").cast(pl.String))
+                          .alias("evidence_id"))
+            .drop("edge_index", "source_last_seen", "target_last_seen"))
+        edge_table.write_parquet(Path(tmp) / "sparse_edges.parquet", compression="zstd")
+        dna_table = build_dna_table(normalized["transactions"], normalized["correlations"])
+        dna_table.write_parquet(Path(tmp) / "wallet_dna.parquet", compression="zstd")
         dataset_hash = file_sha256(normalized["transactions"])
         data_source = os.environ.get("NIRIKSHAK_DATA_SOURCE", "unlabelled_upload")
         if model_location:
@@ -289,6 +311,8 @@ def run_full_analysis() -> AnalysisSummary:
             "feature_importance.json",
             "alert_snapshot.json",
             "alert_changes.json",
+            "sparse_edges.parquet",
+            "wallet_dna.parquet",
         ):
             (Path(tmp) / filename).replace(ANALYSIS_DIR / filename)
         for key, path in staged.items():

@@ -17,6 +17,7 @@ import json
 
 import duckdb
 from app.ml.analyzer import get_analysis_paths, has_analysis_data
+from app.ml.sparse_service import cached_expansion, expand_wallet
 from app.pipeline.storage import get_parquet_paths, has_normalized_data
 from app.schemas.investigation import (
     EvidenceItem,
@@ -27,9 +28,44 @@ from app.schemas.investigation import (
     WalletInvestigationResponse,
     WalletSummary,
 )
+from app.schemas.sparse import ExpandRequest, SparseExpansionResponse
 from fastapi import APIRouter, HTTPException, Query, status
 
 router = APIRouter()
+
+
+def _sparse_wallet_id(wallet: str) -> str:
+    """Accept only bounded inert wallet identifiers, with generic errors."""
+    if (not 5 <= len(wallet) <= 128 or any(char in wallet for char in
+            ("/", "\\", "'", '"', ";", "\x00", " ", "\t", "\n"))):
+        raise HTTPException(status_code=404, detail="Wallet not found")
+    return wallet
+
+
+@router.post("/{wallet}/expand", response_model=SparseExpansionResponse)
+def post_sparse_expansion(wallet: str, request: ExpandRequest):
+    """Compute and cache a bounded investigative context for a sparse wallet."""
+    address = _sparse_wallet_id(wallet)
+    try:
+        result = expand_wallet(address, request)
+    except (duckdb.Error, OSError, ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(status_code=500, detail="Internal server error") from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="Wallet not found")
+    return result
+
+
+@router.get("/{wallet}/expand", response_model=SparseExpansionResponse)
+def get_sparse_expansion(wallet: str):
+    """Return a cached result only for the current analysis run."""
+    address = _sparse_wallet_id(wallet)
+    try:
+        result = cached_expansion(address)
+    except (duckdb.Error, OSError, ValueError, TypeError, KeyError) as exc:
+        raise HTTPException(status_code=500, detail="Internal server error") from exc
+    if result is None:
+        raise HTTPException(status_code=404, detail="Expansion not found")
+    return result
 
 
 @router.get(

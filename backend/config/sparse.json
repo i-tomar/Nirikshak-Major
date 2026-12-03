@@ -1,0 +1,12 @@
+{
+  "max_hops": 2,
+  "max_nodes": 150,
+  "hub_degree_cap": 32,
+  "time_decay_days": 30.0,
+  "edge_type_weights": {"direct": 1.0, "inferred": 0.6, "contextual": 0.3},
+  "shared_infrastructure_bonus": 1.1,
+  "epsilon": 0.01,
+  "priority_context_cap": 20.0,
+  "counterfactual_top_k": 3,
+  "fragile_drop_fraction": 0.5
+}

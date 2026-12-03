@@ -581,6 +581,67 @@ export interface AlertDetailResponse {
   how_to_read_this?: string;
 }
 
+export interface SparseExpandRequest {
+  max_hops?: number;
+  max_nodes?: number;
+  epsilon?: number;
+}
+
+export interface TransactionDNA {
+  vector: Record<string, number>;
+  percentiles: Record<string, number | null>;
+  nearest_pattern: string | null;
+  similarity: number | null;
+  explanation: string;
+}
+
+export interface SparseAddedNeighbour {
+  wallet: string;
+  via: string;
+  hop: number;
+  edge_id: string;
+  evidence_type: 'direct' | 'inferred' | 'contextual';
+  relevance: number;
+  priority_contribution: number;
+  reason: string;
+}
+
+export interface SparseExpansionLog {
+  nodes_inspected: number;
+  edges_inspected: number;
+  useful_evidence_items_found: number;
+  expansion_efficiency: number;
+  stop_reason: 'hop_limit' | 'node_budget' | 'epsilon' | 'no_relevant_neighbors' | 'hub_cap' | 'sufficiency_not_low';
+  added_neighbors: SparseAddedNeighbour[];
+}
+
+export interface SparseCounterfactual {
+  original_priority: number;
+  original_tier: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  removals: Array<{ edge_id: string; priority_without: number; delta: number; tier_without: string }>;
+  all_top_k_without: number;
+  all_top_k_delta: number;
+  fragile: boolean;
+}
+
+export interface SparseExpansionResponse {
+  wallet: string;
+  dna: TransactionDNA;
+  sufficiency_before: Sufficiency;
+  sufficiency_after: Sufficiency;
+  expansion_log: SparseExpansionLog;
+  previous_priority: number;
+  new_priority: number;
+  previous_tier: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  new_tier: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  counterfactual: SparseCounterfactual;
+  fragile: boolean;
+  next_best_actions: Array<{ action: string; justification: string; evidence_item_id: string }>;
+  blind_spots: BlindSpot[];
+  provenance: Record<string, unknown>;
+  how_to_read_this: string;
+}
+
 // ==========================================
 // Phase 9 Behavioral Wallet Clustering Types
 // ==========================================
