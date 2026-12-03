@@ -14,7 +14,7 @@ from app.ml.anomaly import AnomalyModel
 from app.ml.clustering import build_entity_clusters
 from app.ml.features import extract_wallet_features
 from app.ml.patterns import detect_patterns, pattern_membership
-from app.ml.supervised import train_supervised
+from app.ml.supervised import train_dna_centroids, train_supervised
 from app.pipeline.storage import get_parquet_paths
 from scripts.benchmark_ingest import peak_ram_mib
 
@@ -36,6 +36,7 @@ def main() -> None:
     prepared = perf_counter()
     output = root / "models" / "phase3b"
     card = train_supervised(features, labels, paths["transactions"], output)
+    dna_card = train_dna_centroids(features, labels, paths["transactions"], output)
     trained = perf_counter()
     baseline = AnomalyModel().fit_score(features, output / "baseline")
     baseline_done = perf_counter()
@@ -63,6 +64,7 @@ def main() -> None:
             {
                 "wallets": len(features),
                 "features": len(card["features"]),
+                "dna_training_wallets": dna_card["training_wallet_count"],
                 "test_metrics": card["test_metrics"],
                 "shuffled_test_metrics_mean": shuffled_metrics,
                 "shuffle_repetitions": len(controls),

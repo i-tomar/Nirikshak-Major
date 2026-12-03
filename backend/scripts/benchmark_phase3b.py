@@ -1,8 +1,10 @@
 """Measure model training and scoring on every row of the Phase 1 scale fixture."""
 
+import csv
 import json
 import subprocess
 import sys
+from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,6 +21,7 @@ from app.ml.features import extract_wallet_features
 from app.ml.patterns import detect_patterns, pattern_membership
 from app.ml.propagation import propagate_risk, typed_wallet_edges
 from app.ml.risk import rank_leads, score_priority
+from app.ml.sparse import counterfactual_check, expand_evidence, sparse_config
 from app.ml.supervised import (
     attach_feature_time,
     chronological_group_split,
@@ -29,9 +32,24 @@ from app.ml.supervised import (
 )
 from app.pipeline.streaming import ingest_file
 from scripts.benchmark_ingest import peak_ram_mib, write_source
+from scripts.benchmark_ingest import row as benchmark_row
 
 
-def train(directory: Path, with_explanations: bool = False) -> None:
+def write_sparse_scale_source(path: Path, count: int, sparse_transactions: int = 1_000) -> None:
+    """Stream all source rows, assigning distinct wallets to a declared sparse slice."""
+    with path.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(benchmark_row(0)))
+        writer.writeheader()
+        for index in range(count):
+            item = benchmark_row(index)
+            if index < sparse_transactions:
+                item["input_addresses"] = [f"sparse-source-{index}"]
+                item["output_addresses"] = [f"sparse-target-{index}"]
+            writer.writerow({key: json.dumps(value) if isinstance(value, list) else value
+                             for key, value in item.items()})
+
+
+def train(directory: Path, with_explanations: bool = False, with_sparse: bool = False) -> None:
     """Measure in a fresh process so peak RSS excludes source generation."""
     started = perf_counter()
     normalized = directory / "normalized"
@@ -68,12 +86,11 @@ def train(directory: Path, with_explanations: bool = False) -> None:
             pl.col("wallet_address").is_in(sorted(benchmark_labels))
         ).sort("wallet_address")["wallet_address"]
         seeds = {candidates[0]}
-    propagation = propagate_risk(
-        features.select("wallet_address"), typed_wallet_edges(normalized), seeds
-    )
+    edges = typed_wallet_edges(normalized)
+    propagation = propagate_risk(features.select("wallet_address"), edges, seeds)
     leads = score_priority(rank_leads(features, baseline), probabilities, propagation)
     scored = perf_counter()
-    if with_explanations:
+    if with_explanations or with_sparse:
         dataset_hash = file_sha256(normalized / "transactions.parquet")
         leads = leads.with_columns(
             pl.lit(dataset_hash).alias("dataset_sha256"),
@@ -84,13 +101,32 @@ def train(directory: Path, with_explanations: bool = False) -> None:
         )
         features.write_parquet(directory / "features.parquet")
         leads.write_parquet(directory / "leads.parquet")
+        if with_sparse:
+            sparse_edges = (edges
+                .join(features.select(pl.col("wallet_address").alias("source"),
+                                      pl.col("last_seen").alias("source_last_seen")),
+                      on="source", how="left")
+                .join(features.select(pl.col("wallet_address").alias("target"),
+                                      pl.col("last_seen").alias("target_last_seen")),
+                      on="target", how="left")
+                .with_columns(pl.max_horizontal("source_last_seen", "target_last_seen")
+                              .alias("timestamp"),
+                              (pl.col("evidence_type") != "direct")
+                              .alias("shared_infrastructure"))
+                .sort(["source", "target", "evidence_type", "confidence"],
+                      descending=[False, False, False, True])
+                .with_row_index("edge_index")
+                .with_columns(pl.concat_str(pl.lit("edge:"),
+                              pl.col("edge_index").cast(pl.String)).alias("evidence_id"))
+                .drop("edge_index", "source_last_seen", "target_last_seen"))
+            sparse_edges.write_parquet(directory / "sparse_edges.parquet")
         (directory / "patterns.json").write_text(json.dumps([
             {"pattern_id": item.pattern_id, "pattern_type": item.pattern_type,
              "member_txids": item.member_txids,
              "member_addresses": item.member_addresses,
              "confidence": item.confidence} for item in patterns
         ]), encoding="utf-8")
-    assert len(leads) == len(features) and len(features) == 200_000
+    assert len(leads) == len(features) and len(features) >= 200_000
     print(
         json.dumps(
             {
@@ -112,6 +148,70 @@ def train(directory: Path, with_explanations: bool = False) -> None:
         subprocess.run([
             sys.executable, str(Path(__file__).resolve()), "--explain", str(directory)
         ], check=True)
+    if with_sparse:
+        subprocess.run([
+            sys.executable, str(Path(__file__).resolve()), "--sparse", str(directory)
+        ], check=True)
+
+
+def sparse_benchmark(directory: Path) -> None:
+    """Measure 1,000 sparse expansions over indexed two-hop candidate edges."""
+    started = perf_counter()
+    leads = pl.read_parquet(directory / "leads.parquet")
+    sparse = leads.filter(pl.col("transaction_count") <= 2).sort("wallet_address")
+    if len(sparse) < 1_000:
+        raise ValueError("Scale fixture has fewer than 1,000 sparse wallets")
+    selected = sparse.head(1_000)["wallet_address"].to_list()
+    path = directory / "sparse_edges.parquet"
+    first = pl.scan_parquet(path).filter(
+        pl.col("source").is_in(selected) | pl.col("target").is_in(selected)
+    ).collect()
+    first_neighbors = sorted(set(first["source"].to_list() + first["target"].to_list()))
+    second = pl.scan_parquet(path).filter(
+        pl.col("source").is_in(first_neighbors) | pl.col("target").is_in(first_neighbors)
+    ).collect()
+    edges = pl.concat([first, second]).unique()
+    adjacency: dict[str, list[dict[str, object]]] = {}
+    for row in edges.iter_rows(named=True):
+        for address in (str(row["source"]), str(row["target"])):
+            adjacency.setdefault(address, []).append(row)
+    priorities = dict(leads.select("wallet_address", "priority_score").iter_rows())
+    last_seen = dict(leads.select("wallet_address", "last_seen").iter_rows())
+    settings = sparse_config()
+    inspected = 0
+    counterfactuals = 0
+    for wallet in selected:
+        immediate = adjacency.get(wallet, [])
+        neighbors = {str(edge["source"]) for edge in immediate} | {
+            str(edge["target"]) for edge in immediate}
+        candidate: dict[str, dict[str, object]] = {}
+        for address in neighbors:
+            if len(adjacency.get(address, [])) > settings["hub_degree_cap"]:
+                continue
+            for edge in adjacency.get(address, []):
+                candidate[str(edge["source"]) + ":" + str(edge["target"]) + ":"
+                          + str(edge["evidence_type"])] = edge
+        for edge in immediate:
+            candidate[str(edge["source"]) + ":" + str(edge["target"]) + ":"
+                      + str(edge["evidence_type"])] = edge
+        expanded = expand_evidence(wallet, list(candidate.values()), priorities,
+                                   float(priorities[wallet]), config=settings,
+                                   reference_time=datetime.fromisoformat(str(last_seen[wallet])))
+        checked = counterfactual_check(float(priorities[wallet]),
+                                       expanded["added_neighbors"],
+                                       top_k=settings["counterfactual_top_k"],
+                                       fragile_drop_fraction=settings["fragile_drop_fraction"],
+                                       context_cap=settings["priority_context_cap"])
+        inspected += expanded["nodes_inspected"]
+        counterfactuals += len(checked["removals"])
+    elapsed = perf_counter() - started
+    print(json.dumps({"stage": "phase6_sparse_expansion", "source_rows": 1_000_000,
+                      "wallets": len(leads), "sparse_wallets_processed": len(selected),
+                      "nodes_inspected": inspected, "counterfactual_removals": counterfactuals,
+                      "elapsed_seconds": round(elapsed, 3),
+                      "seconds_per_wallet": round(elapsed / len(selected), 6),
+                      "process_peak_mib": round(peak_ram_mib(), 1)},
+                     sort_keys=True), flush=True)
 
 
 def explain(directory: Path) -> None:
@@ -139,20 +239,28 @@ def explain(directory: Path) -> None:
 
 
 def main() -> None:
-    if len(sys.argv) == 3 and sys.argv[1] in {"--train", "--train-explain"}:
-        train(Path(sys.argv[2]), with_explanations=sys.argv[1] == "--train-explain")
+    if len(sys.argv) == 3 and sys.argv[1] in {"--train", "--train-explain", "--train-sparse"}:
+        train(Path(sys.argv[2]), with_explanations=sys.argv[1] == "--train-explain",
+              with_sparse=sys.argv[1] == "--train-sparse")
         return
     if len(sys.argv) == 3 and sys.argv[1] == "--explain":
         explain(Path(sys.argv[2]))
         return
+    if len(sys.argv) == 3 and sys.argv[1] == "--sparse":
+        sparse_benchmark(Path(sys.argv[2]))
+        return
     with TemporaryDirectory(dir=BACKEND / "data") as temp:
         root = Path(temp)
-        write_source(root / "source.csv", 1_000_000, "csv")
+        if "--with-sparse" in sys.argv:
+            write_sparse_scale_source(root / "source.csv", 1_000_000)
+        else:
+            write_source(root / "source.csv", 1_000_000, "csv")
         summary = ingest_file(root / "source.csv", root / "normalized")
         assert summary["valid_rows"] == 1_000_000 and summary["rejected_rows"] == 0
         subprocess.run(
             [sys.executable, str(Path(__file__).resolve()),
-             "--train-explain" if "--with-explanations" in sys.argv else "--train", str(root)],
+             "--train-explain" if "--with-explanations" in sys.argv else
+             "--train-sparse" if "--with-sparse" in sys.argv else "--train", str(root)],
             check=True,
         )
 
