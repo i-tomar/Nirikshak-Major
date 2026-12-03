@@ -15,6 +15,8 @@ from app.ml.clustering import (
     inferred_change_links,
     run_behavioral_clustering,
 )
+from app.ml.detail import compare_snapshots, generate_details
+from app.ml.explain import DEFAULT_TOP_K, MAX_TOP_K
 from app.ml.features import extract_wallet_features
 from app.ml.patterns import detect_patterns, pattern_membership
 from app.ml.propagation import configured_seeds, propagate_risk, typed_wallet_edges
@@ -164,6 +166,34 @@ def run_full_analysis() -> AnalysisSummary:
             )
             .drop("reason")
         )
+        top_k = int(os.environ.get("NIRIKSHAK_EXPLAIN_TOP_K", str(DEFAULT_TOP_K)))
+        if not 1 <= top_k <= MAX_TOP_K:
+            raise ValueError("Explanation top-K must be within configured bounds")
+        detail_table, importance, snapshot = generate_details(
+            leads, features,
+            [{"pattern_id": item.pattern_id, "pattern_type": item.pattern_type,
+              "member_txids": item.member_txids,
+              "member_addresses": item.member_addresses,
+              "confidence": item.confidence} for item in patterns],
+            normalized, Path(model_location) if model_location else None,
+            top_k=top_k, run_at=datetime.now(UTC).isoformat(),
+        )
+        detail_table.write_parquet(Path(tmp) / "alert_details.parquet", compression="zstd")
+        (Path(tmp) / "feature_importance.json").write_text(
+            json.dumps({"model_file_sha256": (
+                json.loads((Path(model_location) / "model_card.json").read_text(encoding="utf-8"))
+                ["model_file_sha256"] if model_location else None),
+                "features": importance}, sort_keys=True), encoding="utf-8"
+        )
+        previous_path = ANALYSIS_DIR / "alert_snapshot.json"
+        previous = json.loads(previous_path.read_text(encoding="utf-8")) if previous_path.is_file() else None
+        changes = compare_snapshots(previous, snapshot)
+        (Path(tmp) / "alert_snapshot.json").write_text(
+            json.dumps(snapshot, sort_keys=True), encoding="utf-8"
+        )
+        (Path(tmp) / "alert_changes.json").write_text(
+            json.dumps(changes, sort_keys=True), encoding="utf-8"
+        )
         (Path(tmp) / "anomaly_summary.json").write_text(
             json.dumps(
                 {
@@ -255,6 +285,10 @@ def run_full_analysis() -> AnalysisSummary:
             "entity_profiles.parquet",
             "inferred_change_links.parquet",
             "anomaly_summary.json",
+            "alert_details.parquet",
+            "feature_importance.json",
+            "alert_snapshot.json",
+            "alert_changes.json",
         ):
             (Path(tmp) / filename).replace(ANALYSIS_DIR / filename)
         for key, path in staged.items():

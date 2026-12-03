@@ -7,11 +7,17 @@ Endpoints:
 """
 
 import json
+from pathlib import Path
+from typing import Any
 
 import duckdb
+import polars as pl
 from app.ml.analyzer import get_analysis_paths, has_analysis_data
+from app.ml.detail import generate_details
 from app.ml.evidence import EvidenceReason
+from app.pipeline.storage import get_parquet_paths
 from app.schemas.analysis import (
+    AlertChangeResponse,
     AlertDetailResponse,
     AlertItem,
     AlertsListResponse,
@@ -110,6 +116,8 @@ def get_alert_detail(alert_id: str):
     """
     Retrieve full investigative dossier for a specific lead by alert ID or wallet address.
     """
+    if not 1 <= len(alert_id) <= 128:
+        raise HTTPException(status_code=404, detail="Investigative lead not found")
     if not has_analysis_data():
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -166,6 +174,32 @@ def get_alert_detail(alert_id: str):
         "unique_asn_count": int(r.get("unique_asn_count", 0)),
     }
 
+    payload: dict[str, Any] = {}
+    detail_path = get_analysis_paths()["leads"].parent / "alert_details.parquet"
+    if detail_path.is_file():
+        with duckdb.connect() as con:
+            saved = con.execute(
+                "SELECT payload_json FROM read_parquet(?) WHERE wallet_address = ? LIMIT 1",
+                [detail_path.resolve().as_posix(), str(r["wallet_address"])],
+            ).fetchone()
+        if saved:
+            payload = json.loads(saved[0])
+    if not payload:
+        features_path = get_analysis_paths().get("features")
+        normalized = get_parquet_paths()
+        if features_path is not None and features_path.is_file() and all(normalized[name].is_file() for name in (
+            "transactions", "tx_inputs", "tx_outputs"
+        )):
+            source_row = pl.read_parquet(leads_path).filter(
+                pl.col("wallet_address") == str(r["wallet_address"])
+            ).head(1)
+            pattern_path = detail_path.parent / "patterns.parquet"
+            patterns = pl.read_parquet(pattern_path).to_dicts() if pattern_path.is_file() else []
+            table, _, _ = generate_details(
+                source_row, pl.read_parquet(features_path), patterns, normalized,
+                None, top_k=1, run_at=str(r.get("last_seen", "")),
+            )
+            payload = json.loads(table["payload_json"][0])
     return AlertDetailResponse(
         alert_id=str(r["alert_id"]),
         rank=int(r["rank"]),
@@ -179,4 +213,27 @@ def get_alert_detail(alert_id: str):
         feature_metrics=feature_metrics,
         transaction_summary=transaction_summary,
         network_summary=network_summary,
+        **payload,
+    )
+
+
+@router.get("/{alert_id}/changes", response_model=AlertChangeResponse)
+def get_alert_changes(alert_id: str) -> AlertChangeResponse:
+    """Return a bounded previous-run comparison or a clean missing state."""
+    if not 1 <= len(alert_id) <= 128 or not has_analysis_data():
+        raise HTTPException(status_code=404, detail="Investigative lead not found")
+    path = get_analysis_paths()["leads"].resolve().as_posix()
+    with duckdb.connect() as con:
+        found = con.execute(
+            "SELECT wallet_address FROM read_parquet(?) WHERE alert_id = ? OR wallet_address = ? LIMIT 1",
+            [path, alert_id, alert_id],
+        ).fetchone()
+    if found is None:
+        raise HTTPException(status_code=404, detail="Investigative lead not found")
+    changes_path = Path(path).parent / "alert_changes.json"
+    if not changes_path.is_file() or changes_path.stat().st_size > 2_000_000:
+        return AlertChangeResponse(status="no_previous_run")
+    changes = json.loads(changes_path.read_text(encoding="utf-8"))
+    return AlertChangeResponse.model_validate(
+        changes.get("changes", {}).get(str(found[0]), {"status": "no_previous_run"})
     )

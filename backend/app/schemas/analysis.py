@@ -5,9 +5,11 @@ Pydantic models representing ML analysis orchestration, alert ranking,
 and explainable lead inspection payloads.
 """
 
-from typing import Any
+from typing import Any, Literal
 
-from app.ml.evidence import EvidenceReason
+from app.ml.evidence import BlindSpot, EvidenceLedger, EvidenceReason
+from app.ml.explanation_models import AlertExplanation
+from app.ml.sufficiency import Sufficiency
 from pydantic import BaseModel, Field
 
 
@@ -84,6 +86,40 @@ class AlertsListResponse(BaseModel):
     leads: list[AlertItem]
 
 
+class AlertProvenance(BaseModel):
+    dataset_sha256: str = ""
+    parser_version: str = ""
+    model_version: str = ""
+    model_file_sha256: str | None = None
+    rule_versions: list[str] = Field(default_factory=list, max_length=16)
+    run_id: str = ""
+    run_at: str = ""
+    data_source: str = ""
+
+
+class FeatureMovement(BaseModel):
+    feature: str
+    previous: float
+    current: float
+    delta: float
+
+
+class AlertChangeResponse(BaseModel):
+    status: Literal["changed", "unchanged", "no_previous_run"]
+    previous_run_id: str | None = None
+    current_run_id: str | None = None
+    previous_priority: float | None = None
+    current_priority: float | None = None
+    previous_tier: str | None = None
+    current_tier: str | None = None
+    feature_movements: list[FeatureMovement] = Field(default_factory=list, max_length=8)
+    features_appeared: list[str] = Field(default_factory=list, max_length=8)
+    features_disappeared: list[str] = Field(default_factory=list, max_length=8)
+    evidence_appeared: list[str] = Field(default_factory=list, max_length=20)
+    evidence_disappeared: list[str] = Field(default_factory=list, max_length=20)
+    explanation: str | None = None
+
+
 class AlertDetailResponse(BaseModel):
     """In-depth dossier for investigating a flagged wallet lead."""
 
@@ -99,3 +135,11 @@ class AlertDetailResponse(BaseModel):
     feature_metrics: dict[str, Any]
     transaction_summary: dict[str, Any]
     network_summary: dict[str, Any]
+    explanation: AlertExplanation = Field(default_factory=lambda: AlertExplanation(status="not_available"))
+    evidence_ledger: EvidenceLedger = Field(default_factory=EvidenceLedger)
+    sufficiency: Sufficiency = Field(default_factory=lambda: Sufficiency(
+        score=0, label="LOW", components={}
+    ))
+    blind_spots: list[BlindSpot] = Field(default_factory=list, max_length=12)
+    provenance: AlertProvenance = Field(default_factory=AlertProvenance)
+    how_to_read_this: str = "investigative lead, not proof; correlation is not identity"
