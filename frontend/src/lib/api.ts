@@ -461,6 +461,90 @@ export interface EvidenceReason {
   explanation: string;
 }
 
+export interface SignedContribution {
+  feature: string;
+  value: number;
+  shap: number;
+}
+
+export interface DeviationItem {
+  feature: string;
+  value: number;
+  population_percentile: number;
+  deviation_from_median: number;
+}
+
+export interface AlertExplanation {
+  status: string;
+  method?: string | null;
+  base_value?: number | null;
+  model_output?: number | null;
+  all_shap_sum?: number | null;
+  top_contributions: SignedContribution[];
+  model_version?: string | null;
+  model_file_sha256?: string | null;
+  deviation_label: string;
+  deviation_explanation: DeviationItem[];
+}
+
+export interface LedgerItem {
+  id: string;
+  group: 'Behavioural' | 'Structural' | 'Network/Contextual';
+  statement: string;
+  value: number | string | null;
+  baseline: number | string | null;
+  evidence_type: 'direct' | 'inferred' | 'contextual';
+  source_txids: string[];
+  confidence: number;
+  reference: string;
+  caveat_codes: string[];
+}
+
+export interface EvidenceLedger {
+  behavioural: LedgerItem[];
+  structural: LedgerItem[];
+  network_contextual: LedgerItem[];
+}
+
+export interface Sufficiency {
+  score: number;
+  label: 'LOW' | 'MEDIUM' | 'HIGH';
+  components: Record<string, number>;
+}
+
+export interface BlindSpot {
+  code: string;
+  text: string;
+  reason: string;
+}
+
+export interface AlertProvenance {
+  dataset_sha256: string;
+  parser_version: string;
+  model_version: string;
+  model_file_sha256: string | null;
+  rule_versions: string[];
+  run_id: string;
+  run_at: string;
+  data_source: string;
+}
+
+export interface AlertChangeResponse {
+  status: 'changed' | 'unchanged' | 'no_previous_run';
+  previous_run_id?: string;
+  current_run_id?: string;
+  previous_priority?: number;
+  current_priority?: number;
+  previous_tier?: string;
+  current_tier?: string;
+  feature_movements?: { feature: string; previous: number; current: number; delta: number }[];
+  features_appeared?: string[];
+  features_disappeared?: string[];
+  evidence_appeared?: string[];
+  evidence_disappeared?: string[];
+  explanation?: string;
+}
+
 export interface AlertDetailResponse {
   alert_id: string;
   rank?: number;
@@ -489,6 +573,12 @@ export interface AlertDetailResponse {
     unique_country_count?: number;
     unique_asn_count?: number;
   };
+  explanation?: AlertExplanation;
+  evidence_ledger?: EvidenceLedger;
+  sufficiency?: Sufficiency;
+  blind_spots?: BlindSpot[];
+  provenance?: AlertProvenance;
+  how_to_read_this?: string;
 }
 
 // ==========================================

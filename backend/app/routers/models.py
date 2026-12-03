@@ -4,9 +4,11 @@ Serves metrics, feature importance rankings, and confusion matrices for the ML e
 """
 
 import json
+import os
 from pathlib import Path
 from typing import Any, Literal
 
+from app.ml.supervised import file_sha256
 from fastapi import APIRouter
 from pydantic import BaseModel
 
@@ -65,11 +67,25 @@ def get_model_metrics() -> ModelMetricsResponse | PendingEvaluation:
 
 @router.get("/features", response_model=ModelFeaturesResponse)
 def get_model_features() -> ModelFeaturesResponse:
-    card = MODELS_DIR / "model_card.json"
+    card = Path(os.environ.get("NIRIKSHAK_VERIFIED_MODEL_DIR",
+                               str(MODELS_DIR / "phase3b"))) / "model_card.json"
     if not card.is_file():
         return ModelFeaturesResponse(features=[])
-    data = json.loads(card.read_bytes())
-    return ModelFeaturesResponse(features=data.get("feature_importances", []))
+    metadata = json.loads(card.read_text(encoding="utf-8"))
+    artifact = card.parent / "supervised_model.joblib"
+    if not artifact.is_file() or file_sha256(artifact) != metadata.get("model_file_sha256"):
+        raise ValueError("Supervised model hash mismatch")
+    report = DATA_DIR / "analysis" / "feature_importance.json"
+    if not report.is_file() or report.stat().st_size > 100_000:
+        return ModelFeaturesResponse(features=[])
+    measured = json.loads(report.read_text(encoding="utf-8"))
+    if measured.get("model_file_sha256") != metadata["model_file_sha256"]:
+        return ModelFeaturesResponse(features=[])
+    allowed = set(metadata["features"])
+    features = [item for item in measured.get("features", [])
+                if item.get("name") in allowed]
+    return ModelFeaturesResponse(features=features)
+
 
 
 @router.get("/real-data", response_model=RealDataOverview | PendingEvaluation)

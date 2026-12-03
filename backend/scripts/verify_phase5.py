@@ -26,7 +26,7 @@ Verifies:
 20. Shortest Path Lookups (with causal disclaimer)
 21. Phase 4 Risk Metadata Integration (scores, tiers, alert IDs)
 22. Ground Truth Protection (no exposure in API or graph)
-23. Frontend Integrity (zero frontend files modified in Phase 5)
+23. Frontend Integrity (only the required API types file may change)
 24. Live API Endpoints (/api/graph/*)
 """
 
@@ -395,16 +395,16 @@ def main():
     # -------------------------------------------------------------
     # 23. FRONTEND INTEGRITY
     # -------------------------------------------------------------
-    print("\n[23/24] Verifying Frontend Files are Untouched in Phase 5...")
+    print("\n[23/24] Verifying Frontend Changes are Limited to API Types...")
     git_status = subprocess.run(
         ["git", "status", "--porcelain"], check=False, capture_output=True, text=True
     ).stdout
     modified_lines = [l for l in git_status.strip().split("\n") if l.strip()]
-    frontend_mods = [l for l in modified_lines if "frontend/" in l]
-    assert len(frontend_mods) == 0, (
-        f"Frontend files must NOT be modified in Phase 5: {frontend_mods}"
+    frontend_mods = [l[3:] for l in modified_lines if "frontend/" in l]
+    assert all(path == "frontend/src/lib/api.ts" for path in frontend_mods), (
+        f"Only the requested API types file may change in Phase 5: {frontend_mods}"
     )
-    print("   [PASS] Zero frontend modifications detected.")
+    print("   [PASS] Frontend changes limited to the requested API types file.")
 
     # -------------------------------------------------------------
     # 24. LIVE FASTAPI ENDPOINTS

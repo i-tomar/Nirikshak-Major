@@ -1,0 +1,15 @@
+{
+  "transaction_saturation": 20,
+  "history_days_saturation": 30,
+  "network_observation_saturation": 5,
+  "weights": {
+    "transactions": 0.30,
+    "history": 0.20,
+    "features": 0.15,
+    "network": 0.15,
+    "groups": 0.20
+  },
+  "medium_threshold": 0.35,
+  "high_threshold": 0.70,
+  "one_transaction_cap": 0.34
+}
