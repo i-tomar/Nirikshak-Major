@@ -17,6 +17,7 @@ from typing import Any
 
 import networkx as nx  # type: ignore[import-untyped]  # NetworkX has no bundled typing marker.
 import polars as pl
+from app.graph.large import LARGE_GRAPH_THRESHOLD, LargeGraph, build_large_graph
 from app.pipeline.storage import (
     get_parquet_paths,
     has_normalized_data,
@@ -25,6 +26,8 @@ from app.pipeline.storage import (
 DEFAULT_ANALYSIS_DIR = (
     Path(__file__).resolve().parent.parent.parent / "data" / "analysis"
 )
+GRAPHML_MAX_NODES = 50_000
+GRAPHML_MAX_EDGES = 250_000
 
 
 def get_analysis_dir(custom_dir: str | Path | None = None) -> Path:
@@ -45,7 +48,7 @@ def has_analysis_data(analysis_dir: str | Path | None = None) -> bool:
 DEFAULT_GRAPH_DIR = Path(__file__).resolve().parent.parent.parent / "data" / "graph"
 
 # In-memory singleton cache to prevent rebuilding/reloading graph on every API call
-_MEMORY_GRAPH_CACHE: nx.DiGraph | None = None
+_MEMORY_GRAPH_CACHE: nx.DiGraph | LargeGraph | None = None
 _MEMORY_STATS_CACHE: dict[str, Any] | None = None
 
 
@@ -70,13 +73,17 @@ def get_graph_storage_paths(graph_dir: str | Path | None = None) -> dict[str, Pa
         "json": gdir / "bitcoin_graph.json",
         "stats": gdir / "graph_stats.json",
         "graphml": gdir / "bitcoin_graph.graphml",
+        "manifest": gdir / "graph_manifest.json",
+        "nodes": gdir / "graph_nodes.parquet",
+        "edges": gdir / "graph_edges.parquet",
     }
 
 
 def has_graph_data(graph_dir: str | Path | None = None) -> bool:
     """Check if compiled graph exists on disk."""
     paths = get_graph_storage_paths(graph_dir)
-    return (
+    large_ready = all(paths[name].exists() for name in ("manifest", "nodes", "edges", "stats"))
+    return large_ready or (
         paths["json"].exists()
         and paths["stats"].exists()
         and paths["json"].stat().st_size > 0
@@ -88,7 +95,7 @@ def build_investigation_graph(
     analysis_dir: str | Path | None = None,
     graph_dir: str | Path | None = None,
     force_rebuild: bool = False,
-) -> tuple[nx.DiGraph, dict[str, Any]]:
+) -> tuple[nx.DiGraph | LargeGraph, dict[str, Any]]:
     """
     Build the multi-layer Bitcoin investigation graph deterministically
     from local Parquet tables and optional Phase 4 ML analysis.
@@ -108,6 +115,12 @@ def build_investigation_graph(
         )
 
     paths_norm = get_parquet_paths(storage_dir)
+    transaction_count = int(pl.scan_parquet(paths_norm["transactions"]).select(pl.len()).collect().item())
+    if transaction_count > LARGE_GRAPH_THRESHOLD:
+        graph, stats = build_large_graph(storage_dir, analysis_dir, get_graph_dir(graph_dir))
+        _MEMORY_GRAPH_CACHE = graph
+        _MEMORY_STATS_CACHE = stats
+        return graph, stats
     df_txs = pl.read_parquet(paths_norm["transactions"])
     df_wallets = pl.read_parquet(paths_norm["wallets"])
     df_net = pl.read_parquet(paths_norm["network_observations"])
@@ -405,18 +418,23 @@ def build_investigation_graph(
     with open(g_paths["stats"], "w", encoding="utf-8") as f:
         json.dump(stats, f, indent=2)
 
-    # Export GraphML for open standard interop (sanitize nulls)
-    try:
-        clean_G = nx.DiGraph()
-        for n, data in G.nodes(data=True):
-            clean_data = {k: ("" if v is None else v) for k, v in data.items()}
-            clean_G.add_node(n, **clean_data)
-        for u, v, data in G.edges(data=True):
-            clean_data = {k: ("" if val is None else val) for k, val in data.items()}
-            clean_G.add_edge(u, v, **clean_data)
-        nx.write_graphml(clean_G, str(g_paths["graphml"]))
-    except (OSError, ValueError, TypeError, nx.NetworkXError):
-        logging.getLogger(__name__).warning("GraphML export failed")
+    # GraphML requires a second full NetworkX graph and can exceed the Docker cap.
+    if total_nodes <= GRAPHML_MAX_NODES and total_edges <= GRAPHML_MAX_EDGES:
+        try:
+            clean_G = nx.DiGraph()
+            for n, data in G.nodes(data=True):
+                clean_data = {k: ("" if v is None else v) for k, v in data.items()}
+                clean_G.add_node(n, **clean_data)
+            for u, v, data in G.edges(data=True):
+                clean_data = {k: ("" if val is None else val) for k, val in data.items()}
+                clean_G.add_edge(u, v, **clean_data)
+            nx.write_graphml(clean_G, str(g_paths["graphml"]))
+        except (OSError, ValueError, TypeError, nx.NetworkXError):
+            logging.getLogger(__name__).warning("GraphML export failed")
+    else:
+        g_paths["graphml"].unlink(missing_ok=True)
+        stats["graphml_status"] = "omitted_above_memory_safe_export_bound"
+        g_paths["stats"].write_text(json.dumps(stats, indent=2), encoding="utf-8")
 
     _MEMORY_GRAPH_CACHE = G
     _MEMORY_STATS_CACHE = stats
@@ -428,7 +446,7 @@ def load_or_build_graph(
     storage_dir: str | Path | None = None,
     analysis_dir: str | Path | None = None,
     graph_dir: str | Path | None = None,
-) -> nx.DiGraph:
+) -> nx.DiGraph | LargeGraph:
     """Load cached in-memory graph, load from local disk, or build on demand."""
     global _MEMORY_GRAPH_CACHE, _MEMORY_STATS_CACHE
 
@@ -436,6 +454,12 @@ def load_or_build_graph(
         return _MEMORY_GRAPH_CACHE
 
     paths = get_graph_storage_paths(graph_dir)
+    if all(paths[name].exists() for name in ("manifest", "nodes", "edges", "stats")):
+        graph = LargeGraph(paths["nodes"], paths["edges"])
+        stats = json.loads(paths["stats"].read_text(encoding="utf-8"))
+        _MEMORY_GRAPH_CACHE = graph
+        _MEMORY_STATS_CACHE = stats
+        return graph
     if paths["json"].exists() and paths["stats"].exists():
         try:
             with open(paths["json"], encoding="utf-8") as f:

@@ -1,6 +1,7 @@
 """Known-answer checks for the Phase 7 evaluation primitives."""
 
 import numpy as np
+import polars as pl
 import pytest
 from app.ml.evaluation_metrics import (
     calibration_bins,
@@ -9,7 +10,7 @@ from app.ml.evaluation_metrics import (
     paired_cluster_bootstrap,
     precision_recall_at_k,
 )
-from scripts.evaluate import _hash_rankings
+from scripts.evaluate import _expansion_scores, _hash_rankings
 
 
 def test_precision_recall_known_ranking() -> None:
@@ -61,3 +62,18 @@ def test_tiny_harness_is_deterministic() -> None:
     second = cluster_bootstrap(labels, scores, groups, 0.5, [2], seed=42)
     assert first == second
     assert _hash_rankings(wallets, scores) == _hash_rankings(wallets, scores.copy())
+
+
+def test_sparse_expansion_respects_low_sufficiency() -> None:
+    features = pl.DataFrame({"wallet_address": ["one-wallet", "two-wallet"],
+                             "last_seen": ["2025-01-01T00:00:00+00:00"] * 2,
+                             "transaction_count": [1, 2],
+                             "activity_duration_seconds": [0.0, 86400.0 * 10],
+                             "network_observation_count": [1, 5]})
+    edges = pl.DataFrame({"source": ["one-wallet"], "target": ["two-wallet"],
+                          "confidence": [0.9], "evidence_type": ["direct"]})
+    priorities = {"one-wallet": 50.0, "two-wallet": 90.0}
+    scores, measured = _expansion_scores(edges, features, priorities,
+                                          ["one-wallet", "two-wallet"])
+    assert measured["sufficiency_skipped_wallet_count"] == 1
+    assert scores[1] == 0.9

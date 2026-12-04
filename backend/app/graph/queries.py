@@ -13,6 +13,7 @@ from collections import deque
 from typing import Any
 
 import networkx as nx  # type: ignore[import-untyped]  # NetworkX has no bundled typing marker.
+from app.graph.large import LargeGraph
 from app.graph.serializers import node_to_schema, subgraph_to_response_payload
 from app.schemas.graph import (
     GraphLink,
@@ -24,12 +25,15 @@ from app.schemas.graph import (
 )
 
 
-def resolve_node_id(graph: nx.DiGraph, query: str) -> str | None:
+def resolve_node_id(graph: nx.DiGraph | LargeGraph, query: str) -> str | None:
     """
     Resolve raw or prefixed user input to a canonical node_id in the graph.
     Tries direct lookup, then checks type prefixes (wallet, tx, ip, asn, country).
     """
     clean_q = query.strip()
+    if isinstance(graph, LargeGraph):
+        row = graph.node(clean_q)
+        return str(row["id"]) if row else None
     if graph.has_node(clean_q):
         return clean_q
 
@@ -49,7 +53,7 @@ def resolve_node_id(graph: nx.DiGraph, query: str) -> str | None:
 
 
 def search_entities(
-    graph: nx.DiGraph,
+    graph: nx.DiGraph | LargeGraph,
     query: str,
     limit: int = 20,
 ) -> GraphSearchResponse:
@@ -57,6 +61,8 @@ def search_entities(
     Search graph nodes matching a wallet, txid, IP, ASN, or country query.
     Performs prefix, exact, and substring matching.
     """
+    if isinstance(graph, LargeGraph):
+        return graph.search(query, limit)
     clean_q = query.strip().lower()
     if not clean_q:
         return GraphSearchResponse(query=query, total_matches=0, results=[])
@@ -121,8 +127,11 @@ def search_entities(
     )
 
 
-def get_entity_details(graph: nx.DiGraph, entity_id: str) -> dict[str, Any] | None:
+def get_entity_details(graph: nx.DiGraph | LargeGraph, entity_id: str) -> dict[str, Any] | None:
     """Retrieve complete metadata and connection metrics for a single entity."""
+    if isinstance(graph, LargeGraph):
+        local, _ = graph.local_graph(entity_id, 1, 500)
+        return get_entity_details(local, entity_id)
     canonical_id = resolve_node_id(graph, entity_id)
     if not canonical_id or not graph.has_node(canonical_id):
         return None
@@ -162,7 +171,7 @@ def get_entity_details(graph: nx.DiGraph, entity_id: str) -> dict[str, Any] | No
 
 
 def get_neighborhood_subgraph(
-    graph: nx.DiGraph,
+    graph: nx.DiGraph | LargeGraph,
     entity_id: str,
     hops: int = 1,
     max_nodes: int = 100,
@@ -173,6 +182,10 @@ def get_neighborhood_subgraph(
     Perform a bounded BFS traversal around entity_id up to `hops` (clamped to 1–3).
     Applies max_nodes bounds and optional risk score/tier filtering on wallet nodes.
     """
+    if isinstance(graph, LargeGraph):
+        local, _ = graph.local_graph(entity_id, hops, max_nodes)
+        return get_neighborhood_subgraph(local, entity_id, hops, max_nodes,
+                                         min_risk_score, risk_level)
     t0 = time.time()
     canonical_id = resolve_node_id(graph, entity_id)
     if not canonical_id or not graph.has_node(canonical_id):
@@ -346,7 +359,7 @@ def _bfs_shortest_path(
 
 
 def find_shortest_path(
-    graph: nx.DiGraph,
+    graph: nx.DiGraph | LargeGraph,
     source_id: str,
     target_id: str,
     max_hops: int = 10,
@@ -356,6 +369,9 @@ def find_shortest_path(
     Attempts bounded directed search first, then falls back to bounded undirected search.
     Returns ordered path sequence, step-by-step relationship explanations, and traversal mode.
     """
+    if isinstance(graph, LargeGraph):
+        local, _ = graph.local_graph(source_id, max_hops, 500)
+        return find_shortest_path(local, source_id, target_id, max_hops)
     can_source = resolve_node_id(graph, source_id)
     can_target = resolve_node_id(graph, target_id)
 

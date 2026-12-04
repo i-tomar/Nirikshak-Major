@@ -32,6 +32,7 @@ from app.ml.patterns import detect_patterns, pattern_membership
 from app.ml.propagation import propagate_risk, typed_wallet_edges
 from app.ml.risk import rank_leads, score_priority
 from app.ml.sparse import counterfactual_check, expand_evidence, sparse_config
+from app.ml.sufficiency import compute_sufficiency
 from app.ml.supervised import (
     FEATURES,
     attach_feature_time,
@@ -95,7 +96,7 @@ def _alternative_probabilities(
 
 def _expansion_scores(
     edges: pl.DataFrame, features: pl.DataFrame, scores: dict[str, float],
-    wallets: list[str],
+    wallets: list[str], *, enforce_sufficiency: bool = True,
 ) -> tuple[np.ndarray, dict[str, float | int]]:
     """Bound candidate edges per selected wallet and measure observed work."""
     decorated = (edges
@@ -119,13 +120,25 @@ def _expansion_scores(
         for address in (str(edge["source"]), str(edge["target"])):
             adjacency.setdefault(address, []).append(edge)
     last_seen = dict(features.select("wallet_address", "last_seen").iter_rows())
+    sufficiency_rows = {str(row["wallet_address"]): row for row in features.select(
+        "wallet_address", "transaction_count", "activity_duration_seconds",
+        "network_observation_count").iter_rows(named=True)}
     output = []
-    inspected = useful = naive = removals = fragile = 0
+    inspected = useful = naive = removals = fragile = skipped = 0
     naive_min: int | None = None
     naive_max = 0
     start = perf_counter()
     settings = sparse_config()
     for wallet in wallets:
+        row = sufficiency_rows[wallet]
+        sufficiency = compute_sufficiency(
+            int(row["transaction_count"]),
+            float(row["activity_duration_seconds"] or 0) / 86400,
+            1.0, int(row["network_observation_count"] or 0), 2)
+        if enforce_sufficiency and sufficiency.label != "LOW":
+            skipped += 1
+            output.append(scores[wallet] / 100)
+            continue
         first = adjacency.get(wallet, [])
         neighbors = {str(edge["source"]) for edge in first} | {
             str(edge["target"]) for edge in first}
@@ -156,6 +169,7 @@ def _expansion_scores(
                                 "useful_evidence_items_found": useful,
                                 "counterfactual_removals": removals,
                                 "fragile_wallet_count": fragile,
+                                "sufficiency_skipped_wallet_count": skipped,
                                 "naive_two_hop_nodes": naive,
                                 "minimum_naive_two_hop_nodes": naive_min or 0,
                                 "maximum_naive_two_hop_nodes": naive_max,
@@ -367,7 +381,7 @@ def evaluate_one(profile: str, seed: int, n_tx: int, resamples: int) -> dict[str
             raise ValueError("Profile has no wallet with at least 200 two-hop nodes")
         _, dense_efficiency = _expansion_scores(edges, features,
             {wallet: score * 100 for wallet, score in score_maps["full_without_expansion"].items()},
-            dense_wallets)
+            dense_wallets, enforce_sufficiency=False)
         expanded_map = dict(zip(sparse_wallets, expanded.tolist()))
         all_test_wallets = parts["test"]["wallet_address"].to_list()
         all_test_labels = np.asarray([int(wallet in labels_set) for wallet in all_test_wallets])
@@ -392,6 +406,10 @@ def evaluate_one(profile: str, seed: int, n_tx: int, resamples: int) -> dict[str
         sparse_ks = sorted({20, 40, max(1, int(sparse_labels.sum())),
                             max(1, round(0.01 * len(sparse_wallets))),
                             max(1, round(0.05 * len(sparse_wallets)))})
+        k_definitions = {"fixed_20": 20, "fixed_40": 40,
+                         "test_positive_count": max(1, int(sparse_labels.sum())),
+                         "one_percent_wallets": max(1, round(0.01 * len(sparse_wallets))),
+                         "five_percent_wallets": max(1, round(0.05 * len(sparse_wallets)))}
         sparse_draws = cluster_resample_indices(sparse_test["entity_cluster_id"].to_numpy(),
                                                 seed=seed + 100, resamples=resamples)
         for name, values in sparse_scores.items():
@@ -403,6 +421,7 @@ def evaluate_one(profile: str, seed: int, n_tx: int, resamples: int) -> dict[str
                                         sparse_test["entity_cluster_id"].to_numpy(), threshold,
                                         sparse_ks, seed=seed + 100, resamples=resamples,
                                         draw_indices=sparse_draws),
+                                   "k_values": k_definitions,
                                    "calibration_bins": calibration_bins_with_ci(sparse_labels,
                                                                                  values, sparse_draws)}
         paired: dict[str, Any] = {}
@@ -568,66 +587,100 @@ def _render(report: dict[str, Any]) -> str:
              "Nothing here predicts field performance."), ""]
     for profile, section in report["profiles"].items():
         lines += [f"## {profile} profile", "", "Data source: `synthetic`.", "",
-                  "| Seed | Variant | Test positives | Test wallets | PR-AUC (95% CI) | ROC-AUC (95% CI) | F1 (95% CI) |",
-                  "| ---: | --- | ---: | ---: | --- | --- | --- |"]
+                  "| Seed | Variant | Test positives | Test wallets | Metric | Value (95% CI) |",
+                  "| ---: | --- | ---: | ---: | --- | --- |"]
         for seed in section["seeds"]:
             for name, table in seed["tables"].items():
-                def formatted(metric: str, current: dict[str, Any] = table) -> str:
-                    item = current["metrics"][metric]
-                    if item["value"] is None:
-                        return "unavailable"
+                for metric_name, item in table["metrics"].items():
                     interval = item["ci95"]
-                    return f"{item['value']:.4f} [{interval[0]:.4f}, {interval[1]:.4f}]" if interval else f"{item['value']:.4f}"
-
-                lines.append(f"| {seed['seed']} | {name} | {table['test_positive_count']} | "
-                             f"{table['test_wallet_count']} | {formatted('pr_auc')} | "
-                             f"{formatted('roc_auc')} | {formatted('f1')} |")
+                    value = ("unavailable" if item["value"] is None or interval is None
+                             else f"{item['value']:.4f} [{interval[0]:.4f}, {interval[1]:.4f}]")
+                    lines.append(f"| {seed['seed']} | {name} | {table['test_positive_count']} | "
+                                 f"{table['test_wallet_count']} | {metric_name} | {value} |")
+        lines += ["", "Full-model reliability bins; Brier scores appear above. Other variants' bins are in the JSON report.", "",
+                  "| Seed | Test positives | Bin | Wallets | Mean score (95% CI) | Observed fraction (95% CI) |",
+                  "| ---: | ---: | --- | ---: | --- | --- |"]
+        for seed in section["seeds"]:
+            table = seed["tables"]["full_without_expansion"]
+            for bin_row in table["calibration_bins"]:
+                score_ci = bin_row["mean_probability_ci95"]
+                observed_ci = bin_row["observed_fraction_ci95"]
+                if score_ci is None or observed_ci is None:
+                    continue
+                lines.append(f"| {seed['seed']} | {table['test_positive_count']} | "
+                             f"[{bin_row['lower']:.1f}, {bin_row['upper']:.1f}) | "
+                             f"{bin_row['count']} | {bin_row['mean_probability']:.4f} "
+                             f"[{score_ci[0]:.4f}, {score_ci[1]:.4f}] | "
+                             f"{bin_row['observed_fraction']:.4f} "
+                             f"[{observed_ci[0]:.4f}, {observed_ci[1]:.4f}] |")
         lines += ["", "Mean and spread across independent seeds are in the JSON report.", ""]
     lines += ["## Sparse wallets, 1–2 transactions", "",
               ("Per-seed paired cluster-bootstrap differences and every K are in the JSON report. "
                "An interval containing zero means no detectable difference."), ""]
-    lines += ["| Profile | Seed | Method | Test positives | Test wallets | PR-AUC (95% CI) | P@20 (95% CI) | R@20 (95% CI) |",
-              "| --- | ---: | --- | ---: | ---: | --- | --- | --- |"]
+    lines += ["| Profile | Seed | Method | Test positives | Test wallets | Metric | Value (95% CI) |",
+              "| --- | ---: | --- | ---: | ---: | --- | --- |"]
     for profile, section in report["profiles"].items():
         for seed in section["seeds"]:
             for method, table in seed["sparse"]["tables"].items():
-                def cell(name: str, current: dict[str, Any] = table) -> str:
-                    metric = current["metrics"][name]
-                    if metric["value"] is None or metric["ci95"] is None:
-                        return "unavailable"
-                    return f"{metric['value']:.4f} [{metric['ci95'][0]:.4f}, {metric['ci95'][1]:.4f}]"
-
-                lines.append(f"| {profile} | {seed['seed']} | {method} | "
-                             f"{table['test_positive_count']} | {table['test_wallet_count']} | "
-                             f"{cell('pr_auc')} | {cell('precision_at_20')} | {cell('recall_at_20')} |")
+                for metric_name, metric in table["metrics"].items():
+                    interval = metric["ci95"]
+                    value = ("unavailable" if metric["value"] is None or interval is None
+                             else f"{metric['value']:.4f} [{interval[0]:.4f}, {interval[1]:.4f}]")
+                    lines.append(f"| {profile} | {seed['seed']} | {method} | "
+                                 f"{table['test_positive_count']} | {table['test_wallet_count']} | "
+                                 f"{metric_name} | {value} |")
+    lines += ["", "Sparse K values by seed (including K equal to test positives):", "",
+              "| Profile | Seed | Test positives | K=1% | K=5% |",
+              "| --- | ---: | ---: | ---: | ---: |"]
+    for profile, section in report["profiles"].items():
+        for seed in section["seeds"]:
+            values = seed["sparse"]["tables"]["behavior_only"].get("k_values")
+            if values is None:
+                continue
+            lines.append(f"| {profile} | {seed['seed']} | {values['test_positive_count']} | "
+                         f"{values['one_percent_wallets']} | {values['five_percent_wallets']} |")
     lines += ["", ("Paired effects are second minus first, with 1,000 cluster resamples per seed. "
                    "The pooled interval resamples the five independent seed effects."), "",
-              "| Profile | Comparison | Seed | Test positives | P@20 difference (95% CI) | Interpretation |",
-              "| --- | --- | ---: | ---: | --- | --- |"]
+              "| Profile | Comparison | Seed | Test positives | Metric | Difference (95% CI) | Interpretation |",
+              "| --- | --- | ---: | ---: | --- | --- | --- |"]
     for profile, section in report["profiles"].items():
         for seed in section["seeds"]:
             for name, metrics in seed["sparse"]["paired"].items():
-                item = metrics["precision_at_20"]
-                lines.append(f"| {profile} | {name} | {seed['seed']} | "
-                             f"{seed['sparse']['tables']['behavior_only']['test_positive_count']} | "
-                             f"{item['difference']:.4f} [{item['ci95'][0]:.4f}, "
-                             f"{item['ci95'][1]:.4f}] | {item['interpretation']} |")
+                for metric_name, item in metrics.items():
+                    lines.append(f"| {profile} | {name} | {seed['seed']} | "
+                                 f"{seed['sparse']['tables']['behavior_only']['test_positive_count']} | "
+                                 f"{metric_name} | {item['difference']:.4f} "
+                                 f"[{item['ci95'][0]:.4f}, {item['ci95'][1]:.4f}] | "
+                                 f"{item['interpretation']} |")
         for name, metrics in report["sparse"]["profiles"][profile]["pooled"].items():
-            item = metrics["precision_at_20"]
-            lines.append(f"| {profile} | {name} | pooled | "
-                         f"{','.join(str(x) for x in item['test_positive_counts'])} | "
-                         f"{item['mean_difference']:.4f} [{item['seed_bootstrap_ci95'][0]:.4f}, "
-                         f"{item['seed_bootstrap_ci95'][1]:.4f}] | {item['interpretation']} |")
+            for metric_name, item in metrics.items():
+                lines.append(f"| {profile} | {name} | pooled | "
+                             f"{','.join(str(x) for x in item['test_positive_counts'])} | "
+                             f"{metric_name} | {item['mean_difference']:.4f} "
+                             f"[{item['seed_bootstrap_ci95'][0]:.4f}, "
+                             f"{item['seed_bootstrap_ci95'][1]:.4f}] | {item['interpretation']} |")
+        expansion = report["sparse"]["profiles"][profile]["pooled"][
+            "full_with_expansion_minus_full_without_expansion"]["precision_at_20"]
+        interval = expansion["seed_bootstrap_ci95"]
+        if interval[0] <= 0 <= interval[1]:
+            lines.append(f"\n{profile}: expansion has no detectable difference in sparse P@20 across seeds.")
+        elif interval[0] > 0:
+            lines.append(f"\n{profile}: expansion improves sparse P@20 across seeds under this synthetic protocol.")
+        else:
+            lines.append(f"\n{profile}: expansion lowers sparse P@20 across seeds under this synthetic protocol.")
     lines += ["", "## Expansion and counterfactual efficiency", "",
               ("Sparse and dense two-hop measurements use the same bounded engine. Dense wallets "
-               "are selected without labels when their full two-hop neighborhood has at least 200 nodes."), "",
-              "| Profile | Seed | Set | Wallets | Naive two-hop nodes | Inspected | Useful items | Counterfactual removals | Seconds per wallet |",
-              "| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |"]
+               "are selected without labels when their full two-hop neighborhood has at least 200 nodes. "
+               "The dense test forces expansion to measure engine work; the sparse comparison "
+               "skips wallets whose sufficiency is not LOW."), "",
+              "| Profile | Seed | Set | Wallets | Skipped | Naive two-hop nodes | Inspected | Useful items | Counterfactual removals | Seconds per wallet |",
+              "| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for profile, section in report["profiles"].items():
         for seed in section["seeds"]:
             for name, item in (("sparse", seed["sparse"]["efficiency"]),
                                ("dense", seed["sparse"]["dense_efficiency"])):
                 lines.append(f"| {profile} | {seed['seed']} | {name} | {item['wallet_count']} | "
+                             f"{item['sufficiency_skipped_wallet_count']} | "
                              f"{item['naive_two_hop_nodes']} | {item['nodes_inspected']} | "
                              f"{item['useful_evidence_items_found']} | "
                              f"{item['counterfactual_removals']} | {item['seconds_per_wallet']:.6f} |")
@@ -636,10 +689,14 @@ def _render(report: dict[str, Any]) -> str:
     for profile, section in report["profiles"].items():
         for seed in section["seeds"]:
             control = seed["label_shuffle"]
+            interval = control["metrics"]["pr_auc"]["ci95"]
+            prevalence_in_interval = interval[0] <= control["test_prevalence"] <= interval[1]
             lines.append(f"- {profile}, seed {seed['seed']}: PR-AUC "
-                         f"{control['metrics']['pr_auc']['value']:.6f}; "
+                         f"{control['metrics']['pr_auc']['value']:.6f} "
+                         f"(95% CI [{interval[0]:.6f}, {interval[1]:.6f}]); "
                          f"test prevalence {control['test_prevalence']:.6f}; "
-                         f"test positives {control['test_positive_count']}.")
+                         f"test positives {control['test_positive_count']}; "
+                         f"prevalence within interval: {prevalence_in_interval}.")
     lines += ["", "## Normal-trained model on adversarial profile", "",
               ("The model and threshold are frozen after normal training and validation. "
               "Independent cluster bootstraps estimate adversarial minus normal test differences. "
@@ -648,15 +705,17 @@ def _render(report: dict[str, Any]) -> str:
               "shared IPs affect network correlation; time shifts affect burst and temporal matching; "
               "amount jitter can disturb equal-output and change-amount cues. The generator does "
               "not model every field evasion."), "",
-              "| Seed | Normal positives | Adversarial positives | PR-AUC difference (95% CI) |",
-              "| ---: | ---: | ---: | --- |"]
+              "| Seed | Normal positives | Adversarial positives | Metric | Adversarial minus normal (95% CI) |",
+              "| ---: | ---: | ---: | --- | --- |"]
     for seed, item in zip(report["profiles"]["normal"]["seeds"],
                           report["adversarial_transfer"]["seeds"], strict=True):
-        difference = item["adversarial_minus_normal"]["pr_auc"]
-        interval = difference["ci95"]
-        lines.append(f"| {seed['seed']} | {item['normal_test_positive_count']} | "
-                     f"{item['adversarial_test_positive_count']} | {difference['value']:.4f} "
-                     f"[{interval[0]:.4f}, {interval[1]:.4f}] |")
+        for metric_name, difference in item["adversarial_minus_normal"].items():
+            interval = difference["ci95"]
+            if difference["value"] is None or interval is None:
+                continue
+            lines.append(f"| {seed['seed']} | {item['normal_test_positive_count']} | "
+                         f"{item['adversarial_test_positive_count']} | {metric_name} | "
+                         f"{difference['value']:.4f} [{interval[0]:.4f}, {interval[1]:.4f}] |")
     lines += ["", "## Reproducibility", "",
               (f"Two full runs gave identical ranking and explanation hashes: "
                f"{report['reproducibility']['identical']}."), ""]
@@ -684,7 +743,7 @@ def _render(report: dict[str, Any]) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--n-tx", type=int, default=10_000)
+    parser.add_argument("--n-tx", type=int, default=50_000)
     parser.add_argument("--seeds", nargs="+", type=int, default=list(DEFAULT_SEEDS))
     parser.add_argument("--resamples", type=int, default=1000)
     args = parser.parse_args()

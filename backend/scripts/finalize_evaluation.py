@@ -36,13 +36,13 @@ def finalize() -> None:
     lines = ["# Phase 7 Docker scale benchmark", "",
              ("Data source: `synthetic`. Network was disabled. The source contains all rows; "
               "fixed hash labels exercise model throughput only and have no classification meaning."), "",
-             "Peak process and container memory are cumulative high-water marks, not independent stage peaks.", "",
+             "Process memory is the measured cumulative peak at the end of each stage; container peak is the high-water mark across the isolated build and API processes.", "",
              "| Rows | Stage | Seconds | Cumulative process peak MiB |",
              "| ---: | --- | ---: | ---: |"]
     for size, measured in runs.items():
         stages = measured["stages_seconds"]
-        process_peak = max(measured["cumulative_process_peaks_mib"].values())
         for stage, seconds in stages.items():
+            process_peak = measured["cumulative_process_peaks_mib"][stage]
             lines.append(f"| {size} | {stage} | {seconds:.3f} | {process_peak:.1f} |")
     lines += ["", "| Rows | Endpoint | Calls | Median ms | p95 ms |",
               "| ---: | --- | ---: | ---: | ---: |"]
@@ -57,14 +57,18 @@ def finalize() -> None:
                      f"{measured['analysis_bytes']} | {measured['graph_bytes']} | "
                      f"{measured['container_peak_mib']:.1f} |")
     lines += ["", "## Bounded expansion and counterfactual work", "",
-              "| Rows | Set | Wallets | Naive 2-hop nodes | Inspected nodes | Useful items | Removals | Seconds per wallet | Fresh process peak MiB |",
-              "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
+              "The dense set forces expansion as a stress test even if an operational sufficiency check would skip it.", "",
+              "| Rows | Set | Wallets | Skipped | Naive 2-hop nodes | Inspected nodes | Reduction vs naive | Useful items | Removals | Engine seconds per wallet | End-to-end seconds per wallet | Fresh process peak MiB |",
+              "| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |"]
     for size, measured in runs.items():
         for kind, item in measured["expansion_efficiency"].items():
             lines.append(f"| {size} | {kind} | {item['wallet_count']} | "
+                         f"{item['sufficiency_skipped_wallet_count']} | "
                          f"{item['naive_two_hop_nodes']} | {item['nodes_inspected']} | "
+                         f"{item['inspection_reduction_vs_naive']:.2%} | "
                          f"{item['useful_evidence_items_found']} | "
                          f"{item['counterfactual_removals']} | {item['seconds_per_wallet']:.6f} | "
+                         f"{item['end_to_end_seconds_per_wallet']:.6f} | "
                          f"{item['fresh_process_peak_mib']:.1f} |")
     lines += ["", "Five million transactions were not run. " +
               report["scale"]["five_million"]["reason"], ""]

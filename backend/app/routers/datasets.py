@@ -186,12 +186,12 @@ def process_dataset_end_to_end(
             # Stage 4: Multi-Layer NetworkX Graph Construction & Cache Invalidation
             t_graph = time.perf_counter()
             invalidate_graph_cache()
-            G, graph_stats = build_investigation_graph(force_rebuild=True)
+            _, graph_stats = build_investigation_graph(force_rebuild=True)
             graph_ms = round((time.perf_counter() - t_graph) * 1000.0, 2)
             stage_timings["graph_compilation"] = graph_ms
             graph_dict = {
-                "total_nodes": graph_stats.get("total_nodes", len(G.nodes)),
-                "total_edges": graph_stats.get("total_edges", len(G.edges)),
+                "total_nodes": graph_stats["total_nodes"],
+                "total_edges": graph_stats["total_edges"],
                 "wallet_nodes": graph_stats.get("wallet_nodes", 0),
                 "transaction_nodes": graph_stats.get("transaction_nodes", 0),
             }
@@ -319,11 +319,11 @@ def respond_to_streamed_upload(
         }
         t_graph = time.perf_counter()
         invalidate_graph_cache()
-        graph, graph_stats = build_investigation_graph(force_rebuild=True)
+        _, graph_stats = build_investigation_graph(force_rebuild=True)
         stages["graph_build_ms"] = round((time.perf_counter() - t_graph) * 1000, 2)
         graph_dict = {
-            "total_nodes": graph_stats.get("total_nodes", len(graph.nodes)),
-            "total_edges": graph_stats.get("total_edges", len(graph.edges)),
+            "total_nodes": graph_stats["total_nodes"],
+            "total_edges": graph_stats["total_edges"],
         }
         pipeline_status = "SUCCESS"
     stages["total_ms"] = round(sum(stages.values()), 2)

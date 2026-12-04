@@ -5,6 +5,9 @@ import json
 from pathlib import Path
 
 import pytest
+from app.graph import builder
+from app.graph.large import LargeGraph
+from app.graph.queries import get_neighborhood_subgraph
 from app.main import app
 from app.pipeline.correlation import build_correlations
 from app.pipeline.streaming import ingest_file
@@ -71,7 +74,9 @@ def test_api_refuses_row_level_label_in_report(monkeypatch: pytest.MonkeyPatch, 
         models.get_model_metrics()
 
 
-def test_scale_ingest_can_time_correlation_separately(tmp_path: Path) -> None:
+def test_scale_ingest_can_time_correlation_separately(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
     source = tmp_path / "source.csv"
     item = benchmark_row(0)
     with source.open("w", encoding="utf-8", newline="") as stream:
@@ -84,6 +89,43 @@ def test_scale_ingest_can_time_correlation_separately(tmp_path: Path) -> None:
     assert not (normalized / "correlations.parquet").exists()
     build_correlations(normalized)
     assert (normalized / "correlations.parquet").is_file()
+    monkeypatch.setattr(builder, "GRAPHML_MAX_NODES", 1)
+    _, stats = builder.build_investigation_graph(
+        storage_dir=normalized, analysis_dir=tmp_path / "analysis",
+        graph_dir=tmp_path / "graph", force_rebuild=True)
+    assert stats["graphml_status"] == "omitted_above_memory_safe_export_bound"
+    assert (tmp_path / "graph" / "bitcoin_graph.json").is_file()
+    assert not (tmp_path / "graph" / "bitcoin_graph.graphml").exists()
+    builder.invalidate_graph_cache()
+
+
+def test_large_graph_keeps_complete_parquet_edges_and_bounded_queries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = tmp_path / "source.csv"
+    item = benchmark_row(0)
+    with source.open("w", encoding="utf-8", newline="") as stream:
+        writer = csv.DictWriter(stream, fieldnames=list(item))
+        writer.writeheader()
+        writer.writerow({key: json.dumps(value) if isinstance(value, list) else value
+                         for key, value in item.items()})
+    normalized = tmp_path / "normalized"
+    assert ingest_file(source, normalized)["valid_rows"] == 1
+    monkeypatch.setattr(builder, "LARGE_GRAPH_THRESHOLD", 0)
+    graph, stats = builder.build_investigation_graph(
+        storage_dir=normalized, analysis_dir=tmp_path / "analysis",
+        graph_dir=tmp_path / "graph", force_rebuild=True)
+    assert isinstance(graph, LargeGraph)
+    assert stats["source_dataset_records"] == 1
+    assert stats["total_edges"] > 0
+    assert (tmp_path / "graph" / "graph_edges.parquet").is_file()
+    addresses = item["input_addresses"]
+    assert isinstance(addresses, list)
+    wallet = str(addresses[0])
+    subset = get_neighborhood_subgraph(graph, wallet, hops=2, max_nodes=150)
+    assert subset is not None and subset.meta.node_count > 1
+    assert graph.node(wallet) is not None
+    builder.invalidate_graph_cache()
 
 
 def test_seed_summary_handles_variable_positive_k() -> None:

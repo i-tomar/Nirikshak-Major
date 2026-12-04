@@ -89,6 +89,15 @@ def main() -> None:
                     "nirikshak-backend:latest", "python", "scripts/benchmark_phase7.py",
                     "--rows", rows, "--output", f"/reports/phase7_scale_{rows}.json",
                 )
+                run(
+                    "docker", "run", "--rm", "--network", "none",
+                    "--memory", "12g", "--memory-swap", "12g",
+                    "-v", f"phase7-scale-{rows}:/app/data",
+                    "-v", f"{ROOT / 'docs'}:/reports",
+                    "nirikshak-backend:latest", "python", "scripts/benchmark_phase7.py",
+                    "--rows", rows, "--api-only",
+                    "--output", f"/reports/phase7_scale_{rows}.json",
+                )
         finally:
             run("docker", "compose", "stop")
         run(PYTHON, "scripts/finalize_evaluation.py", cwd=BACKEND)

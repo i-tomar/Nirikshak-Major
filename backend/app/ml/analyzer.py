@@ -2,6 +2,7 @@
 
 import json
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -55,21 +56,31 @@ def get_analysis_status() -> AnalysisStatusResponse:
     return AnalysisStatusResponse(has_analysis=True, **summary.model_dump())
 
 
-def run_full_analysis(stage_timings: dict[str, float] | None = None) -> AnalysisSummary:
+def run_full_analysis(
+    stage_timings: dict[str, float] | None = None,
+    stage_peaks: dict[str, float] | None = None,
+    peak_reader: Callable[[], float] | None = None,
+) -> AnalysisSummary:
     """Compute all outputs before replacing any previously published tables."""
     with ANALYSIS_LOCK, TemporaryDirectory(dir=ANALYSIS_DIR.parent) as tmp:
         start = perf_counter()
         staged = get_analysis_paths(Path(tmp))
         patterns = detect_patterns()
         pattern_end = perf_counter()
+        if stage_peaks is not None and peak_reader is not None:
+            stage_peaks["patterns"] = peak_reader()
         entity_assignments, entity_profiles = build_entity_clusters(patterns=patterns)
         clustering_end = perf_counter()
+        if stage_peaks is not None and peak_reader is not None:
+            stage_peaks["clustering"] = peak_reader()
         features = extract_wallet_features(
             entity_assignments=entity_assignments,
             entity_profiles=entity_profiles,
             membership=pattern_membership(patterns),
         )
         features_end = perf_counter()
+        if stage_peaks is not None and peak_reader is not None:
+            stage_peaks["features"] = peak_reader()
         if features.is_empty():
             raise ValueError("The normalized dataset contains no wallets")
         anomalies = AnomalyModel().fit_score(features)
@@ -118,6 +129,8 @@ def run_full_analysis(stage_timings: dict[str, float] | None = None) -> Analysis
         )
         leads = score_priority(leads, probabilities, propagation)
         scoring_end = perf_counter()
+        if stage_peaks is not None and peak_reader is not None:
+            stage_peaks["scoring"] = peak_reader()
         edge_table = (wallet_edges
             .join(features.select(pl.col("wallet_address").alias("source"),
                                   pl.col("last_seen").alias("source_last_seen")),
@@ -205,6 +218,8 @@ def run_full_analysis(stage_timings: dict[str, float] | None = None) -> Analysis
             top_k=top_k, run_at=datetime.now(UTC).isoformat(),
         )
         explanation_end = perf_counter()
+        if stage_peaks is not None and peak_reader is not None:
+            stage_peaks["explanation_and_evidence_top_k"] = peak_reader()
         detail_table.write_parquet(Path(tmp) / "alert_details.parquet", compression="zstd")
         (Path(tmp) / "feature_importance.json").write_text(
             json.dumps({"model_file_sha256": (
@@ -331,4 +346,6 @@ def run_full_analysis(stage_timings: dict[str, float] | None = None) -> Analysis
                 "explanation_and_evidence_top_k": explanation_end - scoring_end,
                 "publication_and_behavioral_groups": perf_counter() - explanation_end,
             })
+        if stage_peaks is not None and peak_reader is not None:
+            stage_peaks["publication_and_behavioral_groups"] = peak_reader()
         return summary
