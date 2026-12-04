@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from app.graph import builder
 from app.graph.large import LargeGraph
-from app.graph.queries import get_neighborhood_subgraph
+from app.graph.queries import find_shortest_path, get_neighborhood_subgraph
 from app.main import app
 from app.pipeline.correlation import build_correlations
 from app.pipeline.streaming import ingest_file
@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from scripts.benchmark_ingest import row as benchmark_row
 from scripts.benchmark_phase7 import write_scale_source
+
 from scripts.evaluate import _mean_spread
 
 
@@ -29,7 +30,12 @@ def test_missing_evaluation_status(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
 def test_report_schema_requires_sources_and_support() -> None:
     table = {"data_source": "synthetic", "test_wallet_count": 10,
              "test_positive_count": 2,
-             "metrics": {"pr_auc": {"value": 0.5, "ci95": [0.2, 0.8]}}}
+             "metrics": {"pr_auc": {"value": 0.5, "ci95": [0.2, 0.8]}},
+             "calibration_bins": [{"lower": 0.0, "upper": 0.1, "count": 10,
+                                    "mean_probability": 0.04,
+                                    "mean_probability_ci95": [0.02, 0.06],
+                                    "observed_fraction": 0.2,
+                                    "observed_fraction_ci95": [0.1, 0.3]}]}
     seed = {"data_source": "synthetic", "seed": 42, "n_transactions": 100,
             "test_positive_count": 2, "tables": {"full": table}}
     body = {"status": "evaluated", "data_source": "synthetic", "methodology": "fixture",
@@ -38,7 +44,9 @@ def test_report_schema_requires_sources_and_support() -> None:
             "sparse": {}, "adversarial_transfer": {}, "label_shuffle": {},
             "expansion_efficiency": {}, "reproducibility": {}, "scale": {},
             "real_public": {}}
-    assert models.ModelMetricsResponse.model_validate(body).profiles["normal"].seeds[0].tables["full"].test_positive_count == 2
+    parsed = models.ModelMetricsResponse.model_validate(body)
+    assert parsed.profiles["normal"].seeds[0].tables["full"].test_positive_count == 2
+    assert parsed.profiles["normal"].seeds[0].tables["full"].calibration_bins[0].count == 10
     del table["test_positive_count"]
     with pytest.raises(ValidationError):
         models.ModelMetricsResponse.model_validate(body)
@@ -50,7 +58,8 @@ def test_metrics_route_reads_computed_report(monkeypatch: pytest.MonkeyPatch, tm
     target.parent.mkdir()
     table = {"data_source": "synthetic", "test_wallet_count": 10,
              "test_positive_count": 2,
-             "metrics": {"pr_auc": {"value": 0.5, "ci95": [0.2, 0.8]}}}
+             "metrics": {"pr_auc": {"value": 0.5, "ci95": [0.2, 0.8]}},
+             "calibration_bins": [], "validation_threshold": None}
     body = {"status": "evaluated", "data_source": "synthetic", "methodology": "fixture",
             "profiles": {"normal": {"data_source": "synthetic", "seeds": [{
                 "data_source": "synthetic", "seed": 42, "n_transactions": 100,
@@ -125,6 +134,16 @@ def test_large_graph_keeps_complete_parquet_edges_and_bounded_queries(
     subset = get_neighborhood_subgraph(graph, wallet, hops=2, max_nodes=150)
     assert subset is not None and subset.meta.node_count > 1
     assert graph.node(wallet) is not None
+    assert graph.search(wallet, 1).total_matches == 1
+    path = find_shortest_path(graph, wallet, "missing", max_hops=2)
+    assert not path.found and "capped at 500" in path.disclaimer
+    builder.invalidate_graph_cache()
+    monkeypatch.setattr(builder, "LARGE_GRAPH_THRESHOLD", 100)
+    small_graph, _ = builder.build_investigation_graph(
+        storage_dir=normalized, analysis_dir=tmp_path / "analysis",
+        graph_dir=tmp_path / "graph", force_rebuild=True)
+    assert small_graph.has_node(f"wallet:{wallet}")
+    assert not (tmp_path / "graph" / "graph_manifest.json").exists()
     builder.invalidate_graph_cache()
 
 

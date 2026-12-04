@@ -24,19 +24,23 @@ def finalize() -> None:
             raise ValueError("API latency sample count is below 200")
         runs[str(rows)] = measured
     one_million_peak = runs["1000000"]["container_peak_mib"]
-    if one_million_peak is None or one_million_peak * 5 <= 12 * 1024:
-        raise ValueError("5M capacity decision requires a measured 1M peak above the 12 GiB bound")
+    effective_limit = min(12 * 1024,
+        runs["1000000"].get("effective_memory_limit_mib") or 12 * 1024)
+    if one_million_peak is None or one_million_peak * 5 <= effective_limit:
+        raise ValueError("5M capacity decision requires a measured 1M peak above the effective Docker bound")
     report["scale"] = {
         "data_source": "synthetic", "runtime": "Docker Linux, network disabled",
-        "memory_limit_mib": 12 * 1024, "runs": runs,
+        "memory_limit_mib": 12 * 1024, "effective_memory_limit_mib": effective_limit,
+        "runs": runs,
         "five_million": {"status": "not_run",
-                         "reason": "The measured 1M container peak times five exceeds the 12 GiB limit; this is a decision bound, not a measured 5M memory value.",
+                         "reason": "The measured 1M container peak times five exceeds the effective Docker memory limit; this is a decision bound, not a measured 5M memory value.",
                          "one_million_peak_mib": one_million_peak},
     }
     lines = ["# Phase 7 Docker scale benchmark", "",
              ("Data source: `synthetic`. Network was disabled. The source contains all rows; "
               "fixed hash labels exercise model throughput only and have no classification meaning."), "",
              "Process memory is the measured cumulative peak at the end of each stage; container peak is the high-water mark across the isolated build and API processes.", "",
+             f"Configured cgroup limit: 12 GiB. Measured effective Docker memory limit: {effective_limit:.1f} MiB.", "",
              "| Rows | Stage | Seconds | Cumulative process peak MiB |",
              "| ---: | --- | ---: | ---: |"]
     for size, measured in runs.items():

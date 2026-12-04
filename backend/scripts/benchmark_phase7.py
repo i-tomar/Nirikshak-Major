@@ -58,6 +58,21 @@ def _container_peak_mib() -> float | None:
     return int(path.read_text(encoding="utf-8")) / 1048576 if path.is_file() else None
 
 
+def _memory_capacity_mib() -> dict[str, float | None]:
+    """Record the cgroup limit and Docker VM memory available to the run."""
+    cgroup = Path("/sys/fs/cgroup/memory.max")
+    raw_limit = cgroup.read_text(encoding="utf-8").strip() if cgroup.is_file() else "max"
+    cgroup_mib = int(raw_limit) / 1048576 if raw_limit.isdigit() else None
+    meminfo = Path("/proc/meminfo")
+    vm_mib = None
+    if meminfo.is_file():
+        first = meminfo.read_text(encoding="utf-8").splitlines()[0]
+        vm_mib = int(first.split()[1]) / 1024
+    available = [value for value in (cgroup_mib, vm_mib) if value is not None]
+    return {"cgroup_limit_mib": cgroup_mib, "docker_vm_total_mib": vm_mib,
+            "effective_memory_limit_mib": min(available) if available else None}
+
+
 def _storage_bytes(root: Path) -> int:
     return sum(path.stat().st_size for path in root.rglob("*") if path.is_file())
 
@@ -181,6 +196,7 @@ def benchmark(rows: int, output: Path) -> dict[str, Any]:
             "analysis_bytes": _storage_bytes(analysis), "graph_bytes": _storage_bytes(graph),
             "stages_seconds": stages, "cumulative_process_peaks_mib": peaks,
             "build_container_peak_mib": _container_peak_mib(),
+            **_memory_capacity_mib(),
         }
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(result, indent=2, sort_keys=True), encoding="utf-8")

@@ -131,7 +131,12 @@ def get_entity_details(graph: nx.DiGraph | LargeGraph, entity_id: str) -> dict[s
     """Retrieve complete metadata and connection metrics for a single entity."""
     if isinstance(graph, LargeGraph):
         local, _ = graph.local_graph(entity_id, 1, 500)
-        return get_entity_details(local, entity_id)
+        details = get_entity_details(local, entity_id)
+        if details is not None:
+            incoming, outgoing = graph.in_out_degrees(str(details["id"]))
+            details.update(in_degree=incoming, out_degree=outgoing,
+                           total_degree=incoming + outgoing)
+        return details
     canonical_id = resolve_node_id(graph, entity_id)
     if not canonical_id or not graph.has_node(canonical_id):
         return None
@@ -371,7 +376,12 @@ def find_shortest_path(
     """
     if isinstance(graph, LargeGraph):
         local, _ = graph.local_graph(source_id, max_hops, 500)
-        return find_shortest_path(local, source_id, target_id, max_hops)
+        result = find_shortest_path(local, source_id, target_id, max_hops)
+        result.disclaimer += (
+            " Search was capped at 500 nearby nodes; no path means none was found "
+            "within that slice, not that the complete graph lacks one."
+        )
+        return result
     can_source = resolve_node_id(graph, source_id)
     can_target = resolve_node_id(graph, target_id)
 

@@ -10,7 +10,7 @@ from typing import Any, Literal
 
 from app.ml.supervised import file_sha256
 from fastapi import APIRouter
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 router = APIRouter()
 
@@ -33,11 +33,23 @@ class MetricInterval(BaseModel):
     ci95: tuple[float, float] | None
 
 
+class CalibrationBin(BaseModel):
+    lower: float
+    upper: float
+    count: int
+    mean_probability: float | None
+    mean_probability_ci95: tuple[float, float] | None
+    observed_fraction: float | None
+    observed_fraction_ci95: tuple[float, float] | None
+
+
 class EvaluationTable(BaseModel):
     data_source: Literal["synthetic"]
     test_wallet_count: int
     test_positive_count: int
     metrics: dict[str, MetricInterval]
+    calibration_bins: list[CalibrationBin] = Field(default_factory=list)
+    validation_threshold: float | None = None
 
 
 class EvaluationSeed(BaseModel):

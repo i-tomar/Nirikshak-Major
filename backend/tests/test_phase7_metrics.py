@@ -10,7 +10,9 @@ from app.ml.evaluation_metrics import (
     paired_cluster_bootstrap,
     precision_recall_at_k,
 )
-from scripts.evaluate import _expansion_scores, _hash_rankings
+
+import scripts.evaluate as evaluation
+from scripts.evaluate import _expansion_scores, _hash_rankings, evaluate_one
 
 
 def test_precision_recall_known_ranking() -> None:
@@ -62,6 +64,24 @@ def test_tiny_harness_is_deterministic() -> None:
     second = cluster_bootstrap(labels, scores, groups, 0.5, [2], seed=42)
     assert first == second
     assert _hash_rankings(wallets, scores) == _hash_rankings(wallets, scores.copy())
+    first_run = evaluate_one("normal", 41, 5_000, 1_000)
+    second_run = evaluate_one("normal", 41, 5_000, 1_000)
+    assert first_run["test_positive_count"] > 0
+    assert first_run["ranking_hash"] == second_run["ranking_hash"]
+    assert first_run["explanation_hash"] == second_run["explanation_hash"]
+    assert first_run["tables"] == second_run["tables"]
+    assert first_run["sparse"]["paired"] == second_run["sparse"]["paired"]
+    assert first_run["label_shuffle"] == second_run["label_shuffle"]
+    for table in (*first_run["tables"].values(),
+                  *first_run["sparse"]["tables"].values()):
+        assert table["data_source"] == "synthetic"
+        assert isinstance(table["test_positive_count"], int)
+        assert table["test_positive_count"] >= 0
+        assert all("ci95" in metric for metric in table["metrics"].values())
+    transfer = first_run["adversarial_transfer"]
+    assert transfer["data_source"] == "synthetic"
+    assert transfer["normal_test_positive_count"] == first_run["test_positive_count"]
+    assert isinstance(transfer["adversarial_test_positive_count"], int)
 
 
 def test_sparse_expansion_respects_low_sufficiency() -> None:
@@ -77,3 +97,41 @@ def test_sparse_expansion_respects_low_sufficiency() -> None:
                                           ["one-wallet", "two-wallet"])
     assert measured["sufficiency_skipped_wallet_count"] == 1
     assert scores[1] == 0.9
+
+
+def test_label_shuffle_uses_only_training_and_validation_labels(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, np.ndarray] = {}
+
+    class Model:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        def fit(self, _features: np.ndarray, labels: np.ndarray) -> None:
+            captured["train"] = labels.copy()
+
+        def predict_proba(self, features: np.ndarray) -> np.ndarray:
+            positives = np.full(len(features), 0.5)
+            return np.column_stack((1 - positives, positives))
+
+    class Calibrator:
+        def __init__(self, **_kwargs: object) -> None:
+            pass
+
+        def fit(self, _scores: np.ndarray, labels: np.ndarray) -> None:
+            captured["validation"] = labels.copy()
+
+        def predict(self, scores: np.ndarray) -> np.ndarray:
+            return scores
+
+    monkeypatch.setattr(evaluation, "XGBClassifier", Model)
+    monkeypatch.setattr(evaluation, "IsotonicRegression", Calibrator)
+    features = pl.DataFrame({"wallet_address": ["a", "b", "c", "d", "e", "f"],
+                             "signal": [0., 1., 2., 3., 4., 5.]})
+    parts = {"train": features.head(3), "validation": features.slice(3, 2)}
+    evaluation._alternative_probabilities(
+        parts, features, {"a", "d", "f"}, ["signal"], 17, shuffled=True)
+    generator = np.random.default_rng(17)
+    assert np.array_equal(captured["train"], generator.permutation([1, 0, 0]))
+    assert np.array_equal(captured["validation"], generator.permutation([1, 0]))

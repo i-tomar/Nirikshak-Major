@@ -109,7 +109,7 @@ def build_large_graph(storage_dir: str | Path | None, analysis_dir: str | Path |
                     wallet_address AS label, NULL::DOUBLE AS risk_score,
                     NULL::VARCHAR AS risk_level, NULL::DOUBLE AS anomaly_score,
                     NULL::DOUBLE AS anomaly_percentile, NULL::BOOLEAN AS is_outlier,
-                    NULL::VARCHAR AS alert_id, transaction_count::BIGINT
+                    NULL::VARCHAR AS alert_id, transaction_count::BIGINT AS transaction_count
                 FROM read_parquet(?)
             """
             wallet_params = [str(paths["wallets"])]
@@ -206,6 +206,18 @@ class LargeGraph:
                 [str(self.edge_path), node_id, node_id]).fetchone()
         return int(row[0]) if row else 0
 
+    def in_out_degrees(self, node_id: str) -> tuple[int, int]:
+        """Count complete directed edges without materializing the neighborhood."""
+        with duckdb.connect() as connection:
+            incoming = connection.execute(
+                "SELECT count(*) FROM read_parquet(?) WHERE target=?",
+                [str(self.edge_path), node_id]).fetchone()
+            outgoing = connection.execute(
+                "SELECT count(*) FROM read_parquet(?) WHERE source=?",
+                [str(self.edge_path), node_id]).fetchone()
+        return (int(incoming[0]) if incoming else 0,
+                int(outgoing[0]) if outgoing else 0)
+
     def search(self, query: str, limit: int) -> GraphSearchResponse:
         clean = query.strip().lower()
         if not clean:
@@ -213,7 +225,7 @@ class LargeGraph:
         escaped = clean.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
         with duckdb.connect() as connection:
             matches = connection.execute("""
-                SELECT * FROM read_parquet(?)
+                SELECT *, count(*) OVER () AS match_count FROM read_parquet(?)
                 WHERE lower(id) LIKE ? ESCAPE '\\' OR lower(label) LIKE ? ESCAPE '\\'
                 ORDER BY CASE WHEN lower(id)=? OR lower(label)=? THEN 0
                               WHEN lower(id) LIKE ? ESCAPE '\\' OR lower(label) LIKE ? ESCAPE '\\' THEN 1
@@ -224,6 +236,7 @@ class LargeGraph:
                   f"{escaped}%", f"{escaped}%", limit]).fetchall()
             columns = [item[0] for item in connection.description]
         result = []
+        total_matches = int(matches[0][-1]) if matches else 0
         for values in matches:
             row = dict(zip(columns, values))
             label = str(row["label"])
@@ -234,9 +247,9 @@ class LargeGraph:
                 id=row["id"], type=row["type"], label=label, match_field=match,
                 risk_score=row["risk_score"], risk_level=row["risk_level"],
                 metadata={"transaction_count": row["transaction_count"]}
-                if row["transaction_count"] is not None else {},
+                if row.get("transaction_count") is not None else {},
             ))
-        return GraphSearchResponse(query=query, total_matches=len(result), results=result)
+        return GraphSearchResponse(query=query, total_matches=total_matches, results=result)
 
     def local_graph(self, query: str, hops: int, max_nodes: int) -> tuple[nx.DiGraph, bool]:
         """Fetch only a deterministic capped neighborhood from the complete edge table."""

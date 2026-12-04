@@ -299,6 +299,12 @@ export interface ModelMetricsResponse {
       tables: Record<string, {
         data_source: 'synthetic'; test_wallet_count: number; test_positive_count: number;
         metrics: Record<string, { value: number | null; ci95: [number, number] | null }>;
+        calibration_bins?: Array<{
+          lower: number; upper: number; count: number;
+          mean_probability: number | null; mean_probability_ci95: [number, number] | null;
+          observed_fraction: number | null; observed_fraction_ci95: [number, number] | null;
+        }>;
+        validation_threshold?: number | null;
       }>;
     }>;
     mean_spread: Record<string, Record<string, number | null>>;

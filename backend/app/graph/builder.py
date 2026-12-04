@@ -436,6 +436,10 @@ def build_investigation_graph(
         stats["graphml_status"] = "omitted_above_memory_safe_export_bound"
         g_paths["stats"].write_text(json.dumps(stats, indent=2), encoding="utf-8")
 
+    # A smaller replacement dataset must not leave a stale large-graph manifest.
+    for name in ("manifest", "nodes", "edges"):
+        g_paths[name].unlink(missing_ok=True)
+
     _MEMORY_GRAPH_CACHE = G
     _MEMORY_STATS_CACHE = stats
 

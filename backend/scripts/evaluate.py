@@ -597,6 +597,20 @@ def _render(report: dict[str, Any]) -> str:
                              else f"{item['value']:.4f} [{interval[0]:.4f}, {interval[1]:.4f}]")
                     lines.append(f"| {seed['seed']} | {name} | {table['test_positive_count']} | "
                                  f"{table['test_wallet_count']} | {metric_name} | {value} |")
+        lines += ["", "Mean and spread across seeds (only metrics shared by all five runs):", "",
+                  "| Variant | Metric | Mean | Standard deviation | Minimum | Maximum |",
+                  "| --- | --- | ---: | ---: | ---: | ---: |"]
+        for key, summary in section["mean_spread"].items():
+            variant, metric_name = key.split(".", 1)
+            if not all(metric_name in seed["tables"][variant]["metrics"]
+                       for seed in section["seeds"]):
+                continue
+            if any(summary[field] is None for field in
+                   ("mean", "standard_deviation", "min", "max")):
+                continue
+            lines.append(f"| {variant} | {metric_name} | {summary['mean']:.4f} | "
+                         f"{summary['standard_deviation']:.4f} | "
+                         f"{summary['min']:.4f} | {summary['max']:.4f} |")
         lines += ["", "Full-model reliability bins; Brier scores appear above. Other variants' bins are in the JSON report.", "",
                   "| Seed | Test positives | Bin | Wallets | Mean score (95% CI) | Observed fraction (95% CI) |",
                   "| ---: | ---: | --- | ---: | --- | --- |"]
@@ -613,7 +627,7 @@ def _render(report: dict[str, Any]) -> str:
                              f"[{score_ci[0]:.4f}, {score_ci[1]:.4f}] | "
                              f"{bin_row['observed_fraction']:.4f} "
                              f"[{observed_ci[0]:.4f}, {observed_ci[1]:.4f}] |")
-        lines += ["", "Mean and spread across independent seeds are in the JSON report.", ""]
+        lines += [""]
     lines += ["## Sparse wallets, 1–2 transactions", "",
               ("Per-seed paired cluster-bootstrap differences and every K are in the JSON report. "
                "An interval containing zero means no detectable difference."), ""]
@@ -680,7 +694,7 @@ def _render(report: dict[str, Any]) -> str:
             for name, item in (("sparse", seed["sparse"]["efficiency"]),
                                ("dense", seed["sparse"]["dense_efficiency"])):
                 lines.append(f"| {profile} | {seed['seed']} | {name} | {item['wallet_count']} | "
-                             f"{item['sufficiency_skipped_wallet_count']} | "
+                             f"{item.get('sufficiency_skipped_wallet_count', 0)} | "
                              f"{item['naive_two_hop_nodes']} | {item['nodes_inspected']} | "
                              f"{item['useful_evidence_items_found']} | "
                              f"{item['counterfactual_removals']} | {item['seconds_per_wallet']:.6f} |")
