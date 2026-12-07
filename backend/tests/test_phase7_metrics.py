@@ -8,6 +8,7 @@ from app.ml.evaluation_metrics import (
     cluster_bootstrap,
     metric_values,
     paired_cluster_bootstrap,
+    paired_cluster_bootstrap_all,
     precision_recall_at_k,
 )
 
@@ -45,6 +46,13 @@ def test_paired_bootstrap_detects_difference_and_tie() -> None:
     tied = paired_cluster_bootstrap(labels, second, second, groups, metric, seed=9)
     assert tied["ci95"] == [0.0, 0.0]
     assert tied["interpretation"] == "no detectable difference"
+    all_metrics = paired_cluster_bootstrap_all(
+        labels, first, second, groups, 0.5, 0.5, [20], seed=9)
+    assert all_metrics["pr_auc"] == difference
+    assert all_metrics["precision_at_20"]["ci95"][0] > 0
+    no_difference = paired_cluster_bootstrap_all(
+        labels, second, second, groups, 0.5, 0.5, [20], seed=9)
+    assert all(item["ci95"] == [0.0, 0.0] for item in no_difference.values())
 
 
 def test_calibration_fixed_bins() -> None:

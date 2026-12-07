@@ -163,6 +163,40 @@ def paired_cluster_bootstrap(
             else "difference detected"}
 
 
+def paired_cluster_bootstrap_all(
+    labels: np.ndarray, first: np.ndarray, second: np.ndarray, groups: np.ndarray,
+    first_threshold: float, second_threshold: float, ks: list[int], *, seed: int,
+    resamples: int = 1000, draw_indices: list[np.ndarray] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Estimate all paired metric differences from each shared cluster draw once."""
+    if resamples < 1000:
+        raise ValueError("At least 1,000 resamples are required")
+    if draw_indices is None:
+        draw_indices = cluster_resample_indices(groups, seed=seed, resamples=resamples)
+    elif len(draw_indices) != resamples:
+        raise ValueError("Bootstrap draw count mismatch")
+    point_first = metric_values(labels, first, first_threshold, ks)
+    point_second = metric_values(labels, second, second_threshold, ks)
+    draws: dict[str, list[float]] = {name: [] for name in point_first}
+    for indices in draw_indices:
+        sample_labels = labels[indices]
+        left = metric_values(sample_labels, first[indices], first_threshold, ks)
+        right = metric_values(sample_labels, second[indices], second_threshold, ks)
+        for name, values in draws.items():
+            values.append(float(right[name] or 0.0) - float(left[name] or 0.0))
+    result: dict[str, dict[str, Any]] = {}
+    for name, values in draws.items():
+        interval = [float(np.quantile(values, 0.025)),
+                    float(np.quantile(values, 0.975))]
+        result[name] = {
+            "difference": float(point_second[name] or 0.0) - float(point_first[name] or 0.0),
+            "ci95": interval,
+            "interpretation": "no detectable difference" if interval[0] <= 0 <= interval[1]
+            else "difference detected",
+        }
+    return result
+
+
 def independent_cluster_difference(
     first_labels: np.ndarray, first_scores: np.ndarray, first_groups: np.ndarray,
     second_labels: np.ndarray, second_scores: np.ndarray, second_groups: np.ndarray,

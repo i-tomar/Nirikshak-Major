@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import subprocess
 import sys
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -24,7 +25,7 @@ from app.ml.evaluation_metrics import (
     cluster_bootstrap,
     cluster_resample_indices,
     independent_cluster_difference,
-    paired_cluster_bootstrap,
+    paired_cluster_bootstrap_all,
 )
 from app.ml.explain import explain_top_k
 from app.ml.features import NUMERICAL_FEATURE_NAMES, extract_wallet_features
@@ -47,7 +48,6 @@ from app.pipeline.normalizer import normalize_dataset
 from app.pipeline.storage import get_parquet_paths, save_normalized_tables
 from scripts.generate_dataset import SyntheticBitcoinGenerator, export_dataset
 from sklearn.isotonic import IsotonicRegression  # type: ignore[import-untyped]
-from sklearn.metrics import average_precision_score, roc_auc_score  # type: ignore[import-untyped]
 from xgboost import XGBClassifier
 
 PROFILE_NAMES = ("normal", "sparse", "adversarial")
@@ -427,46 +427,14 @@ def evaluate_one(profile: str, seed: int, n_tx: int, resamples: int) -> dict[str
         paired: dict[str, Any] = {}
         for first, second in (("behavior_only", "full_without_expansion"),
                               ("full_without_expansion", "full_with_expansion")):
-            comparison: dict[str, Any] = {}
-            for metric_name in ("pr_auc", "roc_auc", "f1", "false_positive_rate",
-                                "brier_score", *[f"precision_at_{k}" for k in sparse_ks],
-                                *[f"recall_at_{k}" for k in sparse_ks]):
-                def make_metric(name: str, threshold: float) -> Any:
-                    def metric(labels: np.ndarray, scores: np.ndarray) -> float:
-                        if name == "pr_auc":
-                            return float(average_precision_score(labels, scores)) if 0 < labels.sum() < len(labels) else 0.0
-                        if name == "roc_auc":
-                            return float(roc_auc_score(labels, scores)) if 0 < labels.sum() < len(labels) else 0.0
-                        if name.startswith(("precision_at_", "recall_at_")):
-                            k = int(name.rsplit("_", 1)[-1])
-                            top = np.argsort(-scores, kind="stable")[:k]
-                            hits = int(labels[top].sum())
-                            return hits / (len(top) if name.startswith("precision") else
-                                           max(1, int(labels.sum())))
-                        predicted = scores >= threshold
-                        tp = int(np.sum(predicted & (labels == 1)))
-                        fp = int(np.sum(predicted & (labels == 0)))
-                        fn = int(np.sum(~predicted & (labels == 1)))
-                        tn = len(labels) - tp - fp - fn
-                        if name == "f1":
-                            return 2 * tp / max(1, 2 * tp + fp + fn)
-                        if name == "false_positive_rate":
-                            return fp / max(1, fp + tn)
-                        return float(np.mean((labels - scores) ** 2))
-                    return metric
-
-                first_threshold = tables["behavior_only" if first == "behavior_only" else
-                                         "full_without_expansion"]["validation_threshold"]
-                second_threshold = tables["full_without_expansion"]["validation_threshold"]
-
-                comparison[metric_name] = paired_cluster_bootstrap(
-                    sparse_labels, sparse_scores[first], sparse_scores[second],
-                    sparse_test["entity_cluster_id"].to_numpy(),
-                    make_metric(metric_name, first_threshold),
-                    seed=seed + 200, resamples=resamples,
-                    second_metric=make_metric(metric_name, second_threshold),
-                    draw_indices=sparse_draws)
-            paired[f"{second}_minus_{first}"] = comparison
+            first_threshold = tables["behavior_only" if first == "behavior_only" else
+                                     "full_without_expansion"]["validation_threshold"]
+            second_threshold = tables["full_without_expansion"]["validation_threshold"]
+            paired[f"{second}_minus_{first}"] = paired_cluster_bootstrap_all(
+                sparse_labels, sparse_scores[first], sparse_scores[second],
+                sparse_test["entity_cluster_id"].to_numpy(),
+                first_threshold, second_threshold, sparse_ks,
+                seed=seed + 200, resamples=resamples, draw_indices=sparse_draws)
         shuffled = _alternative_probabilities(parts, features, labels_set, FEATURES,
                                                seed + 1000, shuffled=True)
         shuffled_scores = _wallet_scores(shuffled, "supervised_probability",
@@ -581,6 +549,9 @@ def _real_public() -> dict[str, Any]:
 def _render(report: dict[str, Any]) -> str:
     lines = ["# Synthetic wallet evaluation", "",
              report["methodology"], "",
+             ("Reliability bins and Brier scores treat each 0–1 ranking score as a "
+              "probability-like diagnostic. Only the supervised probability is calibrated "
+              "on validation; the blended priority is not a calibrated probability."), "",
              ("Synthetic data is generated by this project and is easier than reality. "
              "The public-label benchmarks have sampling bias. Elliptic's late-step collapse "
              "and BitcoinHeist's new-family result show behaviour shift and generalisation limits. "
@@ -755,26 +726,52 @@ def _render(report: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _run_isolated(
+    profile: str, seed: int, n_tx: int, resamples: int, output: Path,
+) -> dict[str, Any]:
+    """Run one seed in a fresh process so large bootstrap arrays are released."""
+    subprocess.run([
+        sys.executable, str(Path(__file__).resolve()),
+        "--one-profile", profile, "--one-seed", str(seed),
+        "--n-tx", str(n_tx), "--resamples", str(resamples),
+        "--output", str(output),
+    ], cwd=BACKEND, check=True)
+    return json.loads(output.read_text(encoding="utf-8"))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--n-tx", type=int, default=50_000)
     parser.add_argument("--seeds", nargs="+", type=int, default=list(DEFAULT_SEEDS))
     parser.add_argument("--resamples", type=int, default=1000)
+    parser.add_argument("--one-profile", choices=PROFILE_NAMES)
+    parser.add_argument("--one-seed", type=int)
+    parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     if args.n_tx < 100 or len(args.seeds) < 1 or args.resamples < 1000:
         parser.error("Invalid evaluation size or resamples")
+    if args.one_profile is not None:
+        if args.one_seed is None or args.output is None:
+            parser.error("Isolated seed requires --one-seed and --output")
+        start = perf_counter()
+        result = evaluate_one(args.one_profile, args.one_seed, args.n_tx, args.resamples)
+        args.output.write_text(json.dumps(result, sort_keys=True), encoding="utf-8")
+        print(f"{args.one_profile} seed={args.one_seed} "
+              f"test_positives={result['test_positive_count']} "
+              f"seconds={perf_counter() - start:.3f}", flush=True)
+        return
     profiles: dict[str, Any] = {}
-    for profile in PROFILE_NAMES:
-        seeds = []
-        for seed in args.seeds:
-            start = perf_counter()
-            result = evaluate_one(profile, seed, args.n_tx, args.resamples)
-            seeds.append(result)
-            print(f"{profile} seed={seed} test_positives={result['test_positive_count']} "
-                  f"seconds={perf_counter() - start:.3f}", flush=True)
-        profiles[profile] = {"data_source": "synthetic", "seeds": seeds,
-                             "mean_spread": _mean_spread(seeds)}
-    repeated = evaluate_one("normal", args.seeds[0], args.n_tx, args.resamples)
+    with TemporaryDirectory(dir=BACKEND / "data") as temporary:
+        work = Path(temporary)
+        for profile in PROFILE_NAMES:
+            seeds = []
+            for seed in args.seeds:
+                output = work / f"{profile}_{seed}.json"
+                seeds.append(_run_isolated(profile, seed, args.n_tx, args.resamples, output))
+            profiles[profile] = {"data_source": "synthetic", "seeds": seeds,
+                                 "mean_spread": _mean_spread(seeds)}
+        repeated = _run_isolated("normal", args.seeds[0], args.n_tx,
+                                 args.resamples, work / "normal_repeat.json")
     original = profiles["normal"]["seeds"][0]
     reproducibility = {
         "data_source": "synthetic", "seed": args.seeds[0],

@@ -14,6 +14,10 @@ from scripts.evaluate import REPORT, _render
 
 def finalize() -> None:
     report: dict[str, Any] = json.loads(REPORT.read_text(encoding="utf-8"))
+    report["methodology"] += (
+        " Brier and reliability bins treat ranking scores as probability-like diagnostics; "
+        "only supervised probabilities are calibrated on validation."
+    )
     runs = {}
     for rows in (100_000, 1_000_000):
         path = ROOT / "docs" / f"phase7_scale_{rows}.json"
