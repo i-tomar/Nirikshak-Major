@@ -728,14 +728,25 @@ def _render(report: dict[str, Any]) -> str:
 
 def _run_isolated(
     profile: str, seed: int, n_tx: int, resamples: int, output: Path,
+    *, reuse: bool = True,
 ) -> dict[str, Any]:
-    """Run one seed in a fresh process so large bootstrap arrays are released."""
+    """Run one seed in a fresh process and resume only complete matching results."""
+    if reuse and output.is_file():
+        cached = json.loads(output.read_text(encoding="utf-8"))
+        if (cached["seed"] == seed and cached["n_transactions"] == n_tx and
+                cached["data_source"] == "synthetic"):
+            print(f"{profile} seed={seed} test_positives={cached['test_positive_count']} "
+                  "reused=complete_cache", flush=True)
+            return cached
+    output.parent.mkdir(parents=True, exist_ok=True)
+    pending = output.with_suffix(".pending")
     subprocess.run([
         sys.executable, str(Path(__file__).resolve()),
         "--one-profile", profile, "--one-seed", str(seed),
         "--n-tx", str(n_tx), "--resamples", str(resamples),
-        "--output", str(output),
+        "--output", str(pending),
     ], cwd=BACKEND, check=True)
+    pending.replace(output)
     return json.loads(output.read_text(encoding="utf-8"))
 
 
@@ -760,18 +771,21 @@ def main() -> None:
               f"test_positives={result['test_positive_count']} "
               f"seconds={perf_counter() - start:.3f}", flush=True)
         return
+    source_files = [Path(__file__).resolve(), *sorted((BACKEND / "app" / "ml").rglob("*.py")),
+                    *sorted((BACKEND / "app" / "pipeline").rglob("*.py")),
+                    *sorted((BACKEND / "scripts").glob("generate_dataset.py"))]
+    source_hash = sha256(b"".join(path.read_bytes() for path in source_files)).hexdigest()[:16]
+    work = BACKEND / "data" / "analysis" / "phase7_seed_cache" / source_hash
     profiles: dict[str, Any] = {}
-    with TemporaryDirectory(dir=BACKEND / "data") as temporary:
-        work = Path(temporary)
-        for profile in PROFILE_NAMES:
-            seeds = []
-            for seed in args.seeds:
-                output = work / f"{profile}_{seed}.json"
-                seeds.append(_run_isolated(profile, seed, args.n_tx, args.resamples, output))
-            profiles[profile] = {"data_source": "synthetic", "seeds": seeds,
-                                 "mean_spread": _mean_spread(seeds)}
-        repeated = _run_isolated("normal", args.seeds[0], args.n_tx,
-                                 args.resamples, work / "normal_repeat.json")
+    for profile in PROFILE_NAMES:
+        seeds = []
+        for seed in args.seeds:
+            output = work / f"{profile}_{seed}_{args.n_tx}_{args.resamples}.json"
+            seeds.append(_run_isolated(profile, seed, args.n_tx, args.resamples, output))
+        profiles[profile] = {"data_source": "synthetic", "seeds": seeds,
+                             "mean_spread": _mean_spread(seeds)}
+    repeated = _run_isolated("normal", args.seeds[0], args.n_tx,
+                             args.resamples, work / "normal_repeat.json", reuse=False)
     original = profiles["normal"]["seeds"][0]
     reproducibility = {
         "data_source": "synthetic", "seed": args.seeds[0],
