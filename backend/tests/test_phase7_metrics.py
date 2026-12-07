@@ -5,6 +5,7 @@ import polars as pl
 import pytest
 from app.ml.evaluation_metrics import (
     calibration_bins,
+    choose_threshold,
     cluster_bootstrap,
     metric_values,
     paired_cluster_bootstrap,
@@ -22,6 +23,25 @@ def test_precision_recall_known_ranking() -> None:
     assert precision_recall_at_k(labels, scores, 2) == (0.5, 0.5)
     assert precision_recall_at_k(labels, scores, 3) == (2 / 3, 1.0)
     assert metric_values(labels, scores, 0.75, [2])["false_positive_rate"] == 0.5
+    for k in (1, 2, 3, 4, 8):
+        precision, recall = precision_recall_at_k(labels, scores, k)
+        values = metric_values(labels, scores, 0.75, [k])
+        assert values[f"precision_at_{k}"] == precision
+        assert values[f"recall_at_{k}"] == recall
+
+
+def test_validation_threshold_matches_exhaustive_reference() -> None:
+    generator = np.random.default_rng(731)
+    for size in (4, 9, 31):
+        for _ in range(10):
+            labels = generator.integers(0, 2, size)
+            scores = generator.integers(0, 8, size) / 7
+            candidates = np.unique(np.r_[scores, 1.0])
+            expected = max(candidates, key=lambda threshold: (
+                2 * int(np.sum((scores >= threshold) & (labels == 1))) /
+                max(1, int(np.sum(scores >= threshold)) + int(labels.sum())),
+                threshold))
+            assert choose_threshold(labels, scores) == expected
 
 
 def test_cluster_bootstrap_constant_distribution() -> None:

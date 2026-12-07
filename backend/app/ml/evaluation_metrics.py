@@ -80,25 +80,37 @@ def metric_values(labels: np.ndarray, scores: np.ndarray, threshold: float, ks: 
         "false_positive_rate": fp / (fp + tn) if (fp + tn) else None,
         "brier_score": float(brier_score_loss(labels, scores)) if len(labels) else None,
     }
+    order = np.argsort(-scores, kind="stable")
+    ranked_positives = np.cumsum(labels[order])
+    positives = int(labels.sum())
     for k in ks:
-        precision, recall = precision_recall_at_k(labels, scores, k)
-        result[f"precision_at_{k}"] = precision
-        result[f"recall_at_{k}"] = recall
+        if k < 1:
+            raise ValueError("K must be positive")
+        selected = min(k, len(labels))
+        hits = int(ranked_positives[selected - 1]) if selected else 0
+        result[f"precision_at_{k}"] = hits / selected if selected else 0.0
+        result[f"recall_at_{k}"] = hits / positives if positives else None
     return result
 
 
 def choose_threshold(labels: np.ndarray, scores: np.ndarray) -> float:
     """Choose F1 operating point using validation labels only."""
-    candidates = np.unique(np.r_[scores, 1.0])
-    best = (-1.0, 1.0)
-    for threshold in candidates:
-        predicted = scores >= threshold
-        tp = int(np.sum(predicted & (labels == 1)))
-        denominator = int(predicted.sum()) + int(labels.sum())
-        f1 = 2 * tp / denominator if denominator else 0.0
-        if f1 > best[0] or (f1 == best[0] and threshold > best[1]):
-            best = (f1, float(threshold))
-    return best[1]
+    if not len(scores):
+        return 1.0
+    order = np.argsort(-scores, kind="stable")
+    ranked_scores = np.asarray(scores)[order]
+    ranked_labels = np.asarray(labels, dtype=int)[order]
+    group_ends = np.r_[np.flatnonzero(np.diff(ranked_scores) != 0), len(scores) - 1]
+    true_positives = np.cumsum(ranked_labels)[group_ends]
+    selected = group_ends + 1
+    denominators = selected + int(ranked_labels.sum())
+    f1 = np.divide(2 * true_positives, denominators,
+                   out=np.zeros(len(group_ends), dtype=float), where=denominators != 0)
+    best = float(f1.max())
+    if best == 0.0:
+        return float(max(1.0, ranked_scores[0]))
+    # Scores are descending: the first maximum is the highest tied threshold.
+    return float(ranked_scores[group_ends[int(np.flatnonzero(f1 == best)[0])]])
 
 
 def cluster_bootstrap(
