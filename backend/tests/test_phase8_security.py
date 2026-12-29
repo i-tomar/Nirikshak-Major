@@ -63,6 +63,7 @@ def test_health_and_login_are_public_but_api_and_root_require_tokens(real_auth):
             "/api/correlations",
             "/api/model/metrics",
             "/api/patterns",
+            "/api/cases",
         )
         for path in protected_paths:
             assert client.get(path).status_code == 401

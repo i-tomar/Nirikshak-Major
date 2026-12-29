@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import cytoscape from 'cytoscape';
 import {
@@ -6,6 +7,7 @@ import {
   AlertTriangle,
   BarChart3,
   Boxes,
+  Briefcase,
   Database,
   GitBranch,
   Loader2,
@@ -24,6 +26,9 @@ import {
   AlertSummary,
   AlertsPageResponse,
   AnalysisStatusResponse,
+  CaseDetail,
+  CaseDecision,
+  CasePage,
   ClusterProfilesResponse,
   DatasetStatsResponse,
   DatasetUploadResponse,
@@ -36,7 +41,7 @@ import {
   WalletInvestigationResponse,
 } from '../lib/api';
 
-type View = 'overview' | 'alerts' | 'investigation' | 'graph' | 'clusters' | 'patterns' | 'datasets' | 'models';
+type View = 'overview' | 'alerts' | 'investigation' | 'graph' | 'clusters' | 'patterns' | 'datasets' | 'models' | 'cases';
 
 const navigation: Array<{ id: View; label: string; icon: typeof Activity }> = [
   { id: 'overview', label: 'Overview', icon: BarChart3 },
@@ -47,6 +52,7 @@ const navigation: Array<{ id: View; label: string; icon: typeof Activity }> = [
   { id: 'patterns', label: 'Patterns', icon: GitBranch },
   { id: 'datasets', label: 'Datasets', icon: Database },
   { id: 'models', label: 'Model reports', icon: Activity },
+  { id: 'cases', label: 'Cases', icon: Briefcase },
 ];
 
 const panelClass = 'rounded-2xl border border-slate-200 bg-white p-5 shadow-sm';
@@ -539,6 +545,217 @@ function ModelsView() {
   </div>;
 }
 
+function CasesView({ writable }: { writable: boolean }) {
+  const [casePage, setCasePage] = useState<CasePage | null>(null);
+  const [selected, setSelected] = useState<CaseDetail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [title, setTitle] = useState('');
+  const [description, setDescription] = useState('');
+  const [newCaseTitle, setNewCaseTitle] = useState('');
+  const [newCaseDescription, setNewCaseDescription] = useState('');
+  const [alertId, setAlertId] = useState('');
+  const [note, setNote] = useState('');
+  const [newLeadId, setNewLeadId] = useState('');
+  const [decision, setDecision] = useState<CaseDecision['decision']>('annotate');
+  const [decisionBody, setDecisionBody] = useState('');
+  const [downloadUrl, setDownloadUrl] = useState<string | null>(null);
+  const [downloadHash, setDownloadHash] = useState<string | null>(null);
+
+  const refreshCases = useCallback(async () => {
+    try {
+      setCasePage(await api.listCases());
+      setError(null);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Cases are unavailable.');
+    }
+  }, []);
+
+  useEffect(() => { void refreshCases(); }, [refreshCases]);
+  useEffect(() => () => {
+    if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+  }, [downloadUrl]);
+
+  async function loadCase(caseId: string) {
+    const result = await api.getCase(caseId);
+    setSelected(result);
+    setTitle(result.title);
+    setDescription(result.description);
+    setError(null);
+    return result;
+  }
+
+  async function createCase(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const created = await api.createCase({
+        title: newCaseTitle,
+        description: newCaseDescription,
+        alert_id: alertId,
+      });
+      setSelected(created);
+      setTitle(created.title);
+      setDescription(created.description);
+      setNewCaseTitle('');
+      setNewCaseDescription('');
+      setAlertId('');
+      await refreshCases();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to create case.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function updateCase(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected) return;
+    setBusy(true);
+    try {
+      setSelected(await api.updateCase(selected.case_id, { title, description }));
+      await refreshCases();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to update case.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteCase() {
+    if (!selected) return;
+    if (!window.confirm('Archive this case? Its audit trail and snapshots will be retained.')) return;
+    setBusy(true);
+    try {
+      await api.deleteCase(selected.case_id);
+      setSelected(null);
+      await refreshCases();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to delete case.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function pinLead(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected) return;
+    setBusy(true);
+    try {
+      await api.pinCaseLead(selected.case_id, newLeadId);
+      await loadCase(selected.case_id);
+      setNewLeadId('');
+      await refreshCases();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to pin lead.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addNote(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected) return;
+    setBusy(true);
+    try {
+      await api.addCaseNote(selected.case_id, note);
+      await loadCase(selected.case_id);
+      setNote('');
+      await refreshCases();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to add note.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function addDecision(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected) return;
+    setBusy(true);
+    try {
+      await api.addCaseDecision(
+        selected.case_id,
+        decision,
+        selected.leads[0]?.lead_id,
+        decisionBody,
+      );
+      await loadCase(selected.case_id);
+      setDecisionBody('');
+      await refreshCases();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to record decision.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function exportCase() {
+    if (!selected) return;
+    setBusy(true);
+    try {
+      const result = await api.exportCase(selected.case_id);
+      setDownloadUrl(URL.createObjectURL(result.blob));
+      setDownloadHash(result.sha256);
+      setError(null);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Unable to export case.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-5">
+      <header>
+        <h1 className="text-3xl font-black text-emerald-950">Investigative cases</h1>
+        <p className="mt-2 text-sm text-slate-600">Pinned leads retain immutable source provenance. Notes and decisions do not train or alter models.</p>
+        {selected && <div className="mt-3"><SourceLabel source={selected.snapshot.data_source} /></div>}
+      </header>
+      {error && <ErrorMessage message={error} />}
+      <div className="grid gap-5 xl:grid-cols-[minmax(16rem,0.8fr)_minmax(0,1.5fr)]">
+        <section className={`${panelClass} space-y-4`}>
+          {writable && (
+            <form className="space-y-3 border-b border-slate-200 pb-4" onSubmit={(event) => void createCase(event)}>
+              <h2 className="font-bold">Create from a current lead</h2>
+              <input className={`${controlClass} w-full`} required maxLength={160} placeholder="Case title" value={newCaseTitle} onChange={(event) => setNewCaseTitle(event.target.value)} />
+              <textarea className={`${controlClass} w-full`} maxLength={4000} placeholder="Description" value={newCaseDescription} onChange={(event) => setNewCaseDescription(event.target.value)} />
+              <input className={`${controlClass} w-full`} required maxLength={128} placeholder="Alert ID or wallet address" value={alertId} onChange={(event) => setAlertId(event.target.value)} />
+              <button className={buttonClass} disabled={busy}>{busy ? 'Working…' : 'Create case'}</button>
+            </form>
+          )}
+          <div className="flex items-center justify-between gap-2"><h2 className="font-bold">Cases ({casePage?.total ?? '…'})</h2><button className={controlClass} onClick={() => void refreshCases()}>Refresh</button></div>
+          {casePage?.cases.length ? casePage.cases.map((item) => (
+            <button key={item.case_id} className={`block w-full rounded-xl border p-3 text-left ${selected?.case_id === item.case_id ? 'border-emerald-800 bg-emerald-50' : 'border-slate-200'}`} onClick={() => void loadCase(item.case_id).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Case details unavailable.'))}>
+              <span className="block font-bold">{item.title}</span>
+              <span className="mt-1 block text-xs text-slate-600">{item.lead_count} lead(s) · {item.note_count} note(s) · {item.snapshot.data_source}</span>
+            </button>
+          )) : casePage && <EmptyState>No cases are assigned to this account.</EmptyState>}
+        </section>
+        <section className={panelClass}>
+          {!selected ? <EmptyState>Select a case to review its immutable evidence and annotations.</EmptyState> : (
+            <div className="space-y-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div><h2 className="break-all text-xl font-black">{selected.title}</h2><p className="mt-1 text-xs text-slate-500">Case {selected.case_id} · snapshot {selected.snapshot_sha256}</p></div>
+                <button className={controlClass} disabled={busy || !writable} onClick={() => void exportCase()}>Export hashed PDF</button>
+              </div>
+              {downloadUrl && <p className="text-sm"><a className="font-bold text-emerald-800 underline" href={downloadUrl} download={`case-${selected.case_id}.pdf`}>Download PDF</a>{downloadHash && <span className="ml-2 break-all font-mono text-xs">SHA-256 {downloadHash}</span>}</p>}
+              <dl className="grid gap-2 rounded-xl bg-slate-50 p-3 text-xs sm:grid-cols-2"><div><dt className="text-slate-500">Dataset SHA-256</dt><dd className="break-all font-mono">{selected.snapshot.dataset_sha256}</dd></div><div><dt className="text-slate-500">Run</dt><dd>{selected.snapshot.run_id} · {selected.snapshot.run_at}</dd></div><div><dt className="text-slate-500">Model / parser</dt><dd>{selected.snapshot.model_version} / {selected.snapshot.parser_version}</dd></div><div><dt className="text-slate-500">Rules</dt><dd>{selected.snapshot.rule_versions.join(', ')}</dd></div></dl>
+              {writable && <form className="space-y-2 border-b border-slate-200 pb-4" onSubmit={(event) => void updateCase(event)}><h3 className="font-bold">Case details</h3><input className={`${controlClass} w-full`} required maxLength={160} value={title} onChange={(event) => setTitle(event.target.value)} /><textarea className={`${controlClass} w-full`} maxLength={4000} value={description} onChange={(event) => setDescription(event.target.value)} /><div className="flex gap-2"><button className={buttonClass} disabled={busy}>Save changes</button><button type="button" className={controlClass} disabled={busy} onClick={() => void deleteCase()}>Archive case</button></div></form>}
+              <div><h3 className="font-bold">Pinned leads</h3><ul className="mt-2 space-y-2 text-sm">{selected.leads.map((lead) => <li className="rounded-lg border border-slate-200 p-3" key={lead.lead_id}><span className="break-all font-mono">{lead.wallet_address}</span><span className="ml-2">Priority {lead.detail.risk_score.toFixed(1)} · {lead.detail.risk_level}</span><p className="mt-1 break-all text-xs text-slate-500">Alert {lead.alert_id} · SHA-256 {lead.snapshot_sha256}</p></li>)}</ul>{writable && <form className="mt-3 flex flex-wrap gap-2" onSubmit={(event) => void pinLead(event)}><input className={`${controlClass} min-w-0 flex-1`} required maxLength={128} placeholder="Alert ID or wallet address" value={newLeadId} onChange={(event) => setNewLeadId(event.target.value)} /><button className={buttonClass} disabled={busy}>Pin lead</button></form>}</div>
+              <div className="grid gap-4 lg:grid-cols-2">
+                <div><h3 className="font-bold">Notes</h3><ul className="mt-2 space-y-2 text-sm">{selected.notes.map((item) => <li key={item.note_id} className="rounded-lg bg-slate-50 p-3"><p className="whitespace-pre-wrap">{item.body}</p><p className="mt-1 text-xs text-slate-500">{item.author_id} · {item.created_at}</p></li>)}</ul>{writable && <form className="mt-3 space-y-2" onSubmit={(event) => void addNote(event)}><textarea className={`${controlClass} w-full`} required maxLength={4000} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Append a note" /><button className={buttonClass} disabled={busy}>Add note</button></form>}</div>
+                <div><h3 className="font-bold">Decisions</h3><ul className="mt-2 space-y-2 text-sm">{selected.decisions.map((item) => <li key={item.decision_id} className="rounded-lg bg-slate-50 p-3"><strong>{item.decision}</strong>{item.body && <p className="mt-1 whitespace-pre-wrap">{item.body}</p>}<p className="mt-1 text-xs text-slate-500">{item.actor_id} · {item.created_at}</p></li>)}</ul>{writable && <form className="mt-3 space-y-2" onSubmit={(event) => void addDecision(event)}><select className={controlClass} value={decision} onChange={(event) => setDecision(event.target.value as CaseDecision['decision'])}><option value="annotate">Annotate</option><option value="confirm">Confirm</option><option value="reject">Reject</option></select><textarea className={`${controlClass} w-full`} maxLength={2000} value={decisionBody} onChange={(event) => setDecisionBody(event.target.value)} placeholder="Decision note" /><button className={buttonClass} disabled={busy}>Record decision</button><p className="text-xs text-slate-500">For later evaluation only; it does not change model outputs.</p></form>}</div>
+              </div>
+              <p className="text-xs text-orange-800">Investigative lead — not proof. Correlation does not establish identity or guilt.</p>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
 export default function LiveDashboard() {
   const { user, logout } = useAuth();
   const [searchParams] = useSearchParams();
@@ -596,6 +813,7 @@ export default function LiveDashboard() {
           {view === 'patterns' && <PatternsView source={source} />}
           {view === 'datasets' && <DatasetView source={source} onImported={() => void refreshOverview()} />}
           {view === 'models' && <ModelsView />}
+          {view === 'cases' && <CasesView writable={user?.role === 'analyst' || user?.role === 'admin'} />}
           <p className="mt-8 flex items-center gap-2 text-xs text-slate-500"><Shield className="h-4 w-4" />All flagged items are investigative leads, not proof. Network correlation does not identify a wallet owner.</p>
         </main>
       </div>

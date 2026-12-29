@@ -10,6 +10,7 @@ from app.routers import (
     analysis,
     audit,
     auth,
+    cases,
     clusters,
     correlations,
     datasets,
@@ -51,12 +52,14 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["X-Content-SHA256", "X-Case-Snapshot-SHA256"],
 )
 
 
 protected = [Depends(get_current_user)]
 app.include_router(auth.router, prefix="/api/auth", tags=["Authentication"])
 app.include_router(audit.router, prefix="/api/audit", tags=["Audit"], dependencies=protected)
+app.include_router(cases.router, prefix="/api/cases", tags=["Cases"], dependencies=protected)
 app.include_router(datasets.router, prefix="/api/datasets", tags=["Datasets"], dependencies=protected)
 app.include_router(stats.router, prefix="/api", tags=["Stats"], dependencies=protected)
 app.include_router(analysis.router, prefix="/api/analysis", tags=["Analysis"], dependencies=protected)

@@ -32,6 +32,10 @@ def connect() -> Iterator[sqlite3.Connection]:
     path = database_path().resolve()
     connection = sqlite3.connect(path, timeout=10)
     try:
+        path.chmod(0o600)
+    except OSError:
+        pass
+    try:
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
         with _SCHEMA_LOCK:
@@ -68,6 +72,103 @@ def connect() -> Iterator[sqlite3.Connection]:
                         previous_hash TEXT NOT NULL,
                         event_hash TEXT NOT NULL
                     );
+                    CREATE TABLE IF NOT EXISTS cases (
+                        case_id TEXT PRIMARY KEY,
+                        owner_id TEXT NOT NULL REFERENCES users(user_id),
+                        title TEXT NOT NULL,
+                        description TEXT NOT NULL DEFAULT '',
+                        snapshot_json TEXT NOT NULL,
+                        snapshot_sha256 TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        updated_at TEXT NOT NULL,
+                        deleted_at TEXT
+                    );
+                    CREATE TABLE IF NOT EXISTS case_assignments (
+                        case_id TEXT NOT NULL REFERENCES cases(case_id),
+                        user_id TEXT NOT NULL REFERENCES users(user_id),
+                        assigned_at TEXT NOT NULL,
+                        PRIMARY KEY (case_id, user_id)
+                    );
+                    CREATE TABLE IF NOT EXISTS case_leads (
+                        lead_id TEXT PRIMARY KEY,
+                        case_id TEXT NOT NULL REFERENCES cases(case_id),
+                        alert_id TEXT NOT NULL,
+                        wallet_address TEXT NOT NULL,
+                        snapshot_json TEXT NOT NULL,
+                        snapshot_sha256 TEXT NOT NULL,
+                        added_by TEXT NOT NULL,
+                        created_at TEXT NOT NULL,
+                        UNIQUE (case_id, alert_id)
+                    );
+                    CREATE TABLE IF NOT EXISTS case_notes (
+                        note_id TEXT PRIMARY KEY,
+                        case_id TEXT NOT NULL REFERENCES cases(case_id),
+                        author_id TEXT NOT NULL,
+                        body TEXT NOT NULL,
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS case_decisions (
+                        decision_id TEXT PRIMARY KEY,
+                        case_id TEXT NOT NULL REFERENCES cases(case_id),
+                        lead_id TEXT REFERENCES case_leads(lead_id),
+                        actor_id TEXT NOT NULL,
+                        decision TEXT NOT NULL CHECK (
+                            decision IN ('confirm', 'reject', 'annotate')
+                        ),
+                        body TEXT NOT NULL DEFAULT '',
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE TABLE IF NOT EXISTS case_exports (
+                        export_id TEXT PRIMARY KEY,
+                        case_id TEXT NOT NULL REFERENCES cases(case_id),
+                        snapshot_sha256 TEXT NOT NULL,
+                        pdf_sha256 TEXT NOT NULL,
+                        created_at TEXT NOT NULL
+                    );
+                    CREATE INDEX IF NOT EXISTS cases_visible_by_owner
+                    ON cases(owner_id, deleted_at, updated_at);
+                    CREATE INDEX IF NOT EXISTS case_notes_by_case
+                    ON case_notes(case_id, created_at);
+                    CREATE INDEX IF NOT EXISTS case_decisions_by_case
+                    ON case_decisions(case_id, created_at);
+                    CREATE INDEX IF NOT EXISTS case_exports_by_case
+                    ON case_exports(case_id, created_at);
+                    CREATE TRIGGER IF NOT EXISTS case_exports_no_update
+                    BEFORE UPDATE ON case_exports BEGIN
+                        SELECT RAISE(ABORT, 'case export records are append-only');
+                    END;
+                    CREATE TRIGGER IF NOT EXISTS case_exports_no_delete
+                    BEFORE DELETE ON case_exports BEGIN
+                        SELECT RAISE(ABORT, 'case export records are append-only');
+                    END;
+                    CREATE TRIGGER IF NOT EXISTS cases_snapshot_immutable
+                    BEFORE UPDATE OF snapshot_json, snapshot_sha256 ON cases BEGIN
+                        SELECT RAISE(ABORT, 'case provenance snapshots are immutable');
+                    END;
+                    CREATE TRIGGER IF NOT EXISTS case_leads_no_update
+                    BEFORE UPDATE ON case_leads BEGIN
+                        SELECT RAISE(ABORT, 'pinned lead snapshots are immutable');
+                    END;
+                    CREATE TRIGGER IF NOT EXISTS case_leads_no_delete
+                    BEFORE DELETE ON case_leads BEGIN
+                        SELECT RAISE(ABORT, 'pinned lead snapshots are append-only');
+                    END;
+                    CREATE TRIGGER IF NOT EXISTS case_notes_no_update
+                    BEFORE UPDATE ON case_notes BEGIN
+                        SELECT RAISE(ABORT, 'case notes are append-only');
+                    END;
+                    CREATE TRIGGER IF NOT EXISTS case_notes_no_delete
+                    BEFORE DELETE ON case_notes BEGIN
+                        SELECT RAISE(ABORT, 'case notes are append-only');
+                    END;
+                    CREATE TRIGGER IF NOT EXISTS case_decisions_no_update
+                    BEFORE UPDATE ON case_decisions BEGIN
+                        SELECT RAISE(ABORT, 'case decisions are append-only');
+                    END;
+                    CREATE TRIGGER IF NOT EXISTS case_decisions_no_delete
+                    BEFORE DELETE ON case_decisions BEGIN
+                        SELECT RAISE(ABORT, 'case decisions are append-only');
+                    END;
                     CREATE TRIGGER IF NOT EXISTS audit_events_no_update
                     BEFORE UPDATE ON audit_events BEGIN
                         SELECT RAISE(ABORT, 'audit events are append-only');
