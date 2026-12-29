@@ -14,6 +14,7 @@ Endpoint:
 """
 
 import json
+from typing import Annotated
 
 import duckdb
 from app.ml.analyzer import get_analysis_paths, has_analysis_data
@@ -29,7 +30,8 @@ from app.schemas.investigation import (
     WalletSummary,
 )
 from app.schemas.sparse import ExpandRequest, SparseExpansionResponse
-from fastapi import APIRouter, HTTPException, Query, status
+from app.security.auth import Principal, require_roles
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 router = APIRouter()
 
@@ -43,7 +45,11 @@ def _sparse_wallet_id(wallet: str) -> str:
 
 
 @router.post("/{wallet}/expand", response_model=SparseExpansionResponse)
-def post_sparse_expansion(wallet: str, request: ExpandRequest):
+def post_sparse_expansion(
+    wallet: str,
+    request: ExpandRequest,
+    _: Annotated[Principal, Depends(require_roles("analyst", "admin"))],
+):
     """Compute and cache a bounded investigative context for a sparse wallet."""
     address = _sparse_wallet_id(wallet)
     try:

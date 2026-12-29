@@ -34,30 +34,25 @@ Verifies:
 """
 
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 # Add backend directory to sys.path
 backend_dir = Path(__file__).resolve().parent.parent
 if str(backend_dir) not in sys.path:
     sys.path.insert(0, str(backend_dir))
 
-from fastapi.testclient import TestClient
 import numpy as np
 import polars as pl
-from sklearn.metrics import precision_recall_fscore_support
-
-from app.main import app
 from app.ml.analyzer import (
     get_analysis_paths,
-    get_analysis_status,
-    has_analysis_data,
     run_full_analysis,
 )
-from app.ml.anomaly import AnomalyModel, IsolationForestConfig
+from app.ml.anomaly import AnomalyModel
 from app.ml.features import NUMERICAL_FEATURE_NAMES, extract_wallet_features
-from app.ml.risk import RiskThresholds, RiskWeights
 from app.pipeline.storage import has_normalized_data
+from scripts.verification_auth import authenticated_client
+from sklearn.metrics import precision_recall_fscore_support  # type: ignore[import-untyped]  # scikit-learn has no bundled typing marker.
 
 
 def verify_phase4():
@@ -65,7 +60,7 @@ def verify_phase4():
     print("NIRIKSHAK AI — Phase 4 AI Anomaly Detection & Risk Engine Suite")
     print("=" * 70)
 
-    client = TestClient(app)
+    client = authenticated_client()
 
     # 1. Feature Engineering
     print("\n[Test 1] Verifying Feature Engineering from Parquet...")
@@ -121,7 +116,7 @@ def verify_phase4():
 
     # 4. Reproducibility Test
     print("\n[Test 4] Verifying Deterministic Reproducibility...")
-    summary2 = run_full_analysis()
+    run_full_analysis()
     df_leads2 = pl.read_parquet(paths["leads"])
     assert np.allclose(df_leads["anomaly_score"].to_numpy(), df_leads2["anomaly_score"].to_numpy(), atol=1e-5)
     assert np.allclose(df_leads["risk_score"].to_numpy(), df_leads2["risk_score"].to_numpy(), atol=1e-5)

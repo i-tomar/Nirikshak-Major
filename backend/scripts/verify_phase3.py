@@ -36,7 +36,6 @@ if str(backend_dir) not in sys.path:
     sys.path.insert(0, str(backend_dir))
 
 import polars as pl
-from app.main import app
 from app.pipeline.loader import load_transactions
 from app.pipeline.normalizer import normalize_dataset
 from app.pipeline.storage import (
@@ -52,7 +51,7 @@ from app.pipeline.storage import (
     has_normalized_data,
     save_normalized_tables,
 )
-from fastapi.testclient import TestClient
+from scripts.verification_auth import authenticated_client
 
 
 def verify_phase3():
@@ -74,7 +73,7 @@ def verify_phase3():
         Decimal(0),
     )
     timestamps = [row["timestamp"] for row in source_rows]
-    client = TestClient(app)
+    client = authenticated_client()
 
     # 1. Normalization with Polars from CSV
     print("\n[Step 1] Verifying CSV Normalization with Polars...")

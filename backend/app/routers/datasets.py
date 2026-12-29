@@ -41,9 +41,12 @@ from app.schemas.transaction import (
     DatasetUploadResponse,
     StorageInfo,
 )
+from app.security.audit import append_event
+from app.security.auth import Principal, require_roles
+from app.security.rate_limit import consume_rate_limit
 from defusedxml.common import DefusedXmlException  # type: ignore[import-untyped]  # defusedxml has no typing marker.
 from defusedxml.ElementTree import ParseError  # type: ignore[import-untyped]  # defusedxml safely raises this parser error.
-from fastapi import APIRouter, File, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile, status
 
 UPLOAD_CHUNK_BYTES = 1024 * 1024
 ARCHIVE_SIGNATURES = (
@@ -362,20 +365,29 @@ def respond_to_streamed_upload(
     "/upload", response_model=DatasetUploadResponse, status_code=status.HTTP_200_OK
 )
 async def upload_dataset(
+    request: Request,
     file: Annotated[
         UploadFile, File(description="Bitcoin transaction dataset (.csv or .json)")
     ],
+    principal: Annotated[Principal, Depends(require_roles("analyst", "admin"))],
 ):
     """
     Ingest, validate, normalize, analyze, cluster, and compile the graph end-to-end
     for an uploaded Bitcoin transaction dataset.
     """
+    consume_rate_limit(
+        "dataset.upload",
+        principal,
+        request.client.host if request.client else None,
+        limit=10,
+        window_seconds=60,
+    )
+    append_event("dataset.upload_started", actor_id=principal.user_id)
     if not file.filename:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Uploaded file must have a filename.",
         )
-
     if "/" in file.filename or "\\" in file.filename or ".." in file.filename:
         raise HTTPException(status_code=400, detail="Invalid upload filename")
     filename = Path(PureWindowsPath(file.filename).name).name
@@ -447,6 +459,11 @@ async def upload_dataset(
         elapsed_ms = round((time.perf_counter() - start) * 1000, 2)
     if int(result["total_rows"]) == 0:
         raise HTTPException(status_code=400, detail="Dataset contains zero records")
+    append_event(
+        "dataset.uploaded",
+        actor_id=principal.user_id,
+        target_ref=digest.hexdigest(),
+    )
     return respond_to_streamed_upload(result, filename, detected_format, elapsed_ms)
 
 
@@ -455,11 +472,22 @@ async def upload_dataset(
     response_model=DatasetUploadResponse,
     status_code=status.HTTP_200_OK,
 )
-def load_benchmark_dataset():
+def load_benchmark_dataset(
+    request: Request,
+    principal: Annotated[Principal, Depends(require_roles("analyst", "admin"))],
+):
     """
     Load the official SIH26146 demonstration dataset (15,000 transactions) directly
     from backend/data/demo/nirikshak_demo_15k.csv and run the exact same end-to-end processing pipeline.
     """
+    consume_rate_limit(
+        "dataset.upload",
+        principal,
+        request.client.host if request.client else None,
+        limit=10,
+        window_seconds=60,
+    )
+    append_event("dataset.benchmark_load_started", actor_id=principal.user_id)
     target_csv = (
         CANONICAL_DEMO_CSV if CANONICAL_DEMO_CSV.exists() else LEGACY_BENCHMARK_CSV
     )
@@ -472,6 +500,11 @@ def load_benchmark_dataset():
     started = time.perf_counter()
     result = ingest_file(target_csv, source_name=target_csv.name)
     elapsed_ms = round((time.perf_counter() - started) * 1000, 2)
+    append_event(
+        "dataset.benchmark_loaded",
+        actor_id=principal.user_id,
+        target_ref=result["source_sha256"],
+    )
     return respond_to_streamed_upload(result, target_csv.name, "csv", elapsed_ms)
 
 

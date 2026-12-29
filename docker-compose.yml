@@ -18,12 +18,14 @@ services:
       - models:/app/models
       - ./backend/models/phase3b:/app/verified_models:ro
       - cases:/app/cases
+      - security:/app/security
       - ./backend/data/external:/app/data/external:ro
       - ./backend/data/geoip:/app/data/geoip:ro
     environment:
       - PYTHONUNBUFFERED=1
       - NIRIKSHAK_ENABLE_DOCS=${NIRIKSHAK_ENABLE_DOCS:-0}
       - NIRIKSHAK_CORS_ORIGINS=${NIRIKSHAK_CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      - NIRIKSHAK_SECURITY_DIR=/app/security
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
       interval: 5s
@@ -60,3 +62,4 @@ volumes:
   data:
   models:
   cases:
+  security:

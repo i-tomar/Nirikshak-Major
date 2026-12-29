@@ -47,9 +47,51 @@ def npm(*args: str) -> None:
 
 
 def security() -> None:
-    run(PYTHON, "-m", "bandit", "-r", "app", cwd=BACKEND)
-    run(*PIP_AUDIT_COMMAND, cwd=BACKEND)
-    npm("audit", "--omit=dev", "--audit-level=high")
+    report_dir = ROOT / "docs" / "security"
+    report_dir.mkdir(parents=True, exist_ok=True)
+    commands = [
+        ("bandit.txt", [str(PYTHON), "-m", "bandit", "-r", "app"], BACKEND),
+        ("pip-audit.txt", [str(arg) for arg in PIP_AUDIT_COMMAND], BACKEND),
+        (
+            "npm-audit.txt",
+            [
+                shutil.which("npm.cmd" if os.name == "nt" else "npm") or "npm",
+                "audit",
+                "--omit=dev",
+                "--audit-level=high",
+            ],
+            FRONTEND,
+        ),
+        (
+            "secrets-scan.txt",
+            [str(PYTHON), str(ROOT / "scripts" / "security_scan.py")],
+            ROOT,
+        ),
+    ]
+    failures = []
+    for filename, command, cwd in commands:
+        print("+", *command, flush=True)
+        result = subprocess.run(
+            command,
+            cwd=cwd,
+            check=False,
+            env={**os.environ, "PYTHONUTF8": "1"},
+            capture_output=True,
+            text=True,
+        )
+        output = result.stdout + result.stderr
+        (report_dir / filename).write_text(
+            f"$ {' '.join(command)}\nexit_code={result.returncode}\n{output}",
+            encoding="utf-8",
+        )
+        print(output, end="", flush=True)
+        if result.returncode:
+            failures.append((filename, result.returncode))
+    if failures:
+        raise subprocess.CalledProcessError(
+            failures[0][1],
+            ["security scans", *(f"{name}:{code}" for name, code in failures)],
+        )
 
 
 def main() -> None:

@@ -51,9 +51,8 @@ from app.graph.queries import (
     get_neighborhood_subgraph,
     search_entities,
 )
-from app.main import app
 from app.pipeline.storage import get_parquet_paths, has_normalized_data
-from fastapi.testclient import TestClient
+from scripts.verification_auth import authenticated_client
 
 
 def run_cmd(cmd_args, desc):
@@ -410,7 +409,7 @@ def main():
     # 24. LIVE FASTAPI ENDPOINTS
     # -------------------------------------------------------------
     print("\n[24/24] Verifying FastAPI HTTP Endpoints...")
-    client = TestClient(app)
+    client = authenticated_client()
 
     # A. GET /api/graph/stats
     r_stats = client.get("/api/graph/stats")
