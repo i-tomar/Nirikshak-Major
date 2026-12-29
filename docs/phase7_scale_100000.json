@@ -1,54 +1,68 @@
 {
-  "analysis_bytes": 17839810,
+  "analysis_bytes": 17839500,
+  "api_container_peak_mib": 2878.7421875,
   "api_latencies": {
     "alert_detail": {
       "calls": 200,
-      "median_ms": 82.06681249998837,
-      "p95_ms": 133.70806124995045
+      "median_ms": 85.13297600000413,
+      "p95_ms": 99.88841654999908
     },
     "alerts_list": {
       "calls": 200,
-      "median_ms": 34.81079300001966,
-      "p95_ms": 44.6588516499844
+      "median_ms": 37.893949499999025,
+      "p95_ms": 43.59221270000048
     },
     "correlations": {
       "calls": 200,
-      "median_ms": 60.011518499948124,
-      "p95_ms": 70.86615090001942
+      "median_ms": 49.02459850001151,
+      "p95_ms": 60.92174580001168
     },
     "expansion": {
       "calls": 200,
-      "median_ms": 241.0402264999334,
-      "p95_ms": 277.95419964999155
+      "median_ms": 221.23781949999,
+      "p95_ms": 255.52462165000927
     },
     "graph_subgraph_150": {
       "calls": 200,
-      "median_ms": 217.05824949998487,
-      "p95_ms": 300.7730065999226
+      "median_ms": 229.87954249999376,
+      "p95_ms": 254.30675464999524
     }
   },
   "benchmark_labels": "arbitrary_hash_throughput_only",
-  "container_peak_mib": 4298.9921875,
+  "build_container_peak_mib": 4491.6015625,
+  "cgroup_limit_mib": 12288.0,
+  "container_peak_mib": 4491.6015625,
   "cumulative_process_peaks_mib": {
-    "analysis_cumulative_process_mib": 1676.75390625,
-    "correlation_cumulative_process_mib": 1223.08984375,
-    "graph_cumulative_process_mib": 3506.69140625,
-    "ingest_cumulative_process_mib": 713.328125,
-    "training_cumulative_process_mib": 1223.08984375
+    "clustering": 1215.16015625,
+    "correlation": 1215.16015625,
+    "explanation_and_evidence_top_k": 1457.515625,
+    "features": 1345.0390625,
+    "graph_build": 3487.4296875,
+    "ingest": 735.81640625,
+    "patterns": 1215.16015625,
+    "publication_and_behavioral_groups": 1619.5703125,
+    "scoring": 1345.0390625,
+    "source_generation": 296.078125,
+    "training_preparation": 1215.16015625,
+    "training_throughput_only": 1215.16015625
   },
   "data_source": "synthetic",
+  "docker_vm_total_mib": 7802.63671875,
+  "effective_memory_limit_mib": 7802.63671875,
   "expansion_efficiency": {
     "dense": {
       "counterfactual_removals": 38,
       "data_source": "synthetic",
       "efficiency": 1.0,
+      "end_to_end_seconds_per_wallet": 0.019660573250000368,
       "fragile_wallet_count": 19,
-      "fresh_process_peak_mib": 3506.69140625,
+      "fresh_process_peak_mib": 2596.28125,
+      "inspection_reduction_vs_naive": 0.996387489305067,
       "maximum_naive_two_hop_nodes": 1000,
       "minimum_naive_two_hop_nodes": 501,
       "naive_two_hop_nodes": 10519,
       "nodes_inspected": 38,
-      "seconds_per_wallet": 0.0002666300999976556,
+      "seconds_per_wallet": 0.0002149408999997604,
       "set": "dense",
       "sufficiency_skipped_wallet_count": 0,
       "useful_evidence_items_found": 38,
@@ -58,13 +72,15 @@
       "counterfactual_removals": 1000,
       "data_source": "synthetic",
       "efficiency": 1.0,
+      "end_to_end_seconds_per_wallet": 0.0004528660640000055,
       "fragile_wallet_count": 0,
-      "fresh_process_peak_mib": 3506.69140625,
+      "fresh_process_peak_mib": 2596.28125,
+      "inspection_reduction_vs_naive": 0.0,
       "maximum_naive_two_hop_nodes": 1,
       "minimum_naive_two_hop_nodes": 1,
       "naive_two_hop_nodes": 1000,
       "nodes_inspected": 1000,
-      "seconds_per_wallet": 5.524378699999488e-05,
+      "seconds_per_wallet": 5.607335400000579e-05,
       "set": "sparse",
       "sufficiency_skipped_wallet_count": 0,
       "useful_evidence_items_found": 1000,
@@ -73,23 +89,23 @@
   },
   "graph_bytes": 419438096,
   "graph_nodes": 299254,
-  "normalized_bytes": 32570325,
+  "normalized_bytes": 32571217,
   "rows": 100000,
   "runtime": "Docker Linux, network disabled",
   "source_bytes": 20552892,
   "stages_seconds": {
-    "clustering": 0.2696219450000399,
-    "correlation": 3.290915582999901,
-    "explanation_and_evidence_top_k": 2.120591881999985,
-    "features": 0.717114950999985,
-    "graph_build": 20.440267404999986,
-    "ingest": 1.1883102110000436,
-    "patterns": 0.6958454069999789,
-    "publication_and_behavioral_groups": 2.239702115,
-    "scoring": 1.2580844569999954,
-    "source_generation": 1.4298847030000843,
-    "training_preparation": 1.8107816320000438,
-    "training_throughput_only": 1.0626893149999432
+    "clustering": 0.2681812860000008,
+    "correlation": 3.343151210000002,
+    "explanation_and_evidence_top_k": 1.9611006619999998,
+    "features": 0.7409586319999981,
+    "graph_build": 20.678407577000005,
+    "ingest": 1.2293330250000007,
+    "patterns": 0.7342612119999998,
+    "publication_and_behavioral_groups": 2.2296729059999976,
+    "scoring": 1.2257108550000027,
+    "source_generation": 1.2423523210000003,
+    "training_preparation": 1.7063954979999991,
+    "training_throughput_only": 1.0385439289999994
   },
   "wallets": 199001
 }

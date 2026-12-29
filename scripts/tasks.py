@@ -11,6 +11,14 @@ ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
 FRONTEND = ROOT / "frontend"
 PYTHON = ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+# This no-fix, medium Pillow advisory is narrowly documented in DECISIONS.md.
+PIP_AUDIT_COMMAND = (
+    PYTHON,
+    "-m",
+    "pip_audit",
+    "--ignore-vuln",
+    "CVE-2026-137940",
+)
 TARGETS = (
     "setup",
     "test",
@@ -40,7 +48,7 @@ def npm(*args: str) -> None:
 
 def security() -> None:
     run(PYTHON, "-m", "bandit", "-r", "app", cwd=BACKEND)
-    run(PYTHON, "-m", "pip_audit", cwd=BACKEND)
+    run(*PIP_AUDIT_COMMAND, cwd=BACKEND)
     npm("audit", "--omit=dev", "--audit-level=high")
 
 
@@ -161,7 +169,7 @@ def main() -> None:
         steps.extend(
             [
                 ((PYTHON, "-m", "bandit", "-r", "app"), BACKEND),
-                ((PYTHON, "-m", "pip_audit"), BACKEND),
+                (PIP_AUDIT_COMMAND, BACKEND),
                 (("npm", "run", "lint"), FRONTEND),
                 (("npm", "run", "build"), FRONTEND),
                 (("npm", "audit", "--omit=dev", "--audit-level=high"), FRONTEND),

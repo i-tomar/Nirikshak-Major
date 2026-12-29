@@ -1,12 +1,14 @@
 """Complete Parquet-backed graph for datasets too large for NetworkX memory."""
 
 import json
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import duckdb
 import networkx as nx  # type: ignore[import-untyped]
+
 from app.pipeline.storage import get_parquet_paths
 from app.schemas.graph import GraphSearchResponse, SearchResultItem
 
@@ -14,7 +16,7 @@ LARGE_GRAPH_THRESHOLD = 250_000
 
 
 def _copy(connection: duckdb.DuckDBPyConnection, query: str,
-          destination: Path, params: list[object]) -> None:
+          destination: Path, params: Sequence[object]) -> None:
     connection.execute(f"COPY ({query}) TO ? (FORMAT PARQUET, COMPRESSION ZSTD)",
                        [*params, str(destination)])
 
@@ -29,6 +31,7 @@ def build_large_graph(storage_dir: str | Path | None, analysis_dir: str | Path |
     node_path = output / "graph_nodes.parquet"
     temp_edges = output / "graph_edges_staged.parquet"
     temp_nodes = output / "graph_nodes_staged.parquet"
+    temp_wallets = output / "graph_wallet_nodes_staged.parquet"
     leads = Path(analysis_dir) / "investigative_leads.parquet" if analysis_dir else (
         Path(__file__).resolve().parents[2] / "data" / "analysis" / "investigative_leads.parquet")
     with duckdb.connect() as connection:
@@ -113,8 +116,11 @@ def build_large_graph(storage_dir: str | Path | None, analysis_dir: str | Path |
                 FROM read_parquet(?)
             """
             wallet_params = [str(paths["wallets"])]
-        node_sql = f"""
-            {wallet_query}
+        _copy(connection, wallet_query, temp_wallets, wallet_params)
+        node_sql = """
+            SELECT id, type, label, risk_score, risk_level, anomaly_score,
+                anomaly_percentile, is_outlier, alert_id, transaction_count
+            FROM read_parquet(?)
             UNION ALL SELECT 'tx:' || txid, 'transaction', txid,
                 NULL::DOUBLE, NULL::VARCHAR, NULL::DOUBLE, NULL::DOUBLE,
                 NULL::BOOLEAN, NULL::VARCHAR, NULL::BIGINT
@@ -132,7 +138,7 @@ def build_large_graph(storage_dir: str | Path | None, analysis_dir: str | Path |
                 NULL::BOOLEAN, NULL::VARCHAR, NULL::BIGINT
             FROM read_parquet(?) WHERE country IS NOT NULL AND country <> ''
         """
-        _copy(connection, node_sql, temp_nodes, [*wallet_params,
+        _copy(connection, node_sql, temp_nodes, [str(temp_wallets),
             str(paths["transactions"]), str(paths["ip_enrichment"]),
             str(paths["ip_enrichment"]), str(paths["ip_enrichment"])])
         node_counts = dict(connection.execute(
