@@ -395,13 +395,23 @@ def main():
     # 23. FRONTEND INTEGRITY
     # -------------------------------------------------------------
     print("\n[23/24] Verifying Frontend Changes are Limited to API Types...")
-    git_status = subprocess.run(
-        ["git", "status", "--porcelain"], check=False, capture_output=True, text=True
+    frontend_diff = subprocess.run(
+        [
+            "git",
+            "diff",
+            "--name-only",
+            "phase-4b-done",
+            "phase-5-done",
+            "--",
+            "frontend/",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout
-    modified_lines = [l for l in git_status.strip().split("\n") if l.strip()]
-    frontend_mods = [l[3:] for l in modified_lines if "frontend/" in l]
+    frontend_mods = [path for path in frontend_diff.splitlines() if path]
     assert all(path == "frontend/src/lib/api.ts" for path in frontend_mods), (
-        f"Only the requested API types file may change in Phase 5: {frontend_mods}"
+        f"Only the requested API types file changed in Phase 5: {frontend_mods}"
     )
     print("   [PASS] Frontend changes limited to the requested API types file.")
 
@@ -446,7 +456,7 @@ def main():
     )
 
     print("\n" + "=" * 80)
-    print("🎉 PHASE 5 VERIFICATION COMPLETE: ALL 24 TESTS PASSED!")
+    print("PHASE 5 VERIFICATION COMPLETE: ALL 24 TESTS PASSED!")
     print("=" * 80)
 
 

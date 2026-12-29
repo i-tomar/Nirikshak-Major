@@ -1,4 +1,4 @@
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import NavigationBar from './components/NavigationBar.tsx';
 import Home from './pages/Home.tsx';
 import AboutUs from './pages/AboutUs.tsx';
@@ -7,8 +7,24 @@ import Footer from './components/Footer.tsx';
 import Preloader from './components/Preloader.tsx';
 import SmoothScroll from './components/SmoothScroll.tsx';
 import { motion, AnimatePresence } from 'framer-motion';
-import { useLocation } from 'react-router-dom';
-import { useState, useEffect } from 'react';
+import { useMemo, useState, useEffect } from 'react';
+import { AuthProvider } from './auth/AuthContext';
+import { useAuth } from './auth/useAuth';
+import Login from './pages/Login';
+
+function ProtectedDashboard() {
+  const { user, isLoading, demoMode } = useAuth();
+  const location = useLocation();
+  const loginState = useMemo(
+    () => ({ from: `${location.pathname}${location.search}` }),
+    [location.pathname, location.search],
+  );
+  if (isLoading) {
+    return <div className="flex min-h-screen items-center justify-center text-sm font-bold text-slate-500">Checking local session…</div>;
+  }
+  if (!demoMode && !user) return <Navigate to="/login" state={loginState} replace />;
+  return <Dashboard />;
+}
 
 const AnimatedRoutes = () => {
   const location = useLocation();
@@ -25,9 +41,9 @@ const AnimatedRoutes = () => {
         <Routes location={location} key={location.pathname}>
           <Route path="/" element={<Home />} />
           <Route path="/about" element={<AboutUs />} />
-          <Route path="/dashboard" element={<Dashboard />} />
-          <Route path="/login" element={<Navigate to="/dashboard" replace />} />
-          <Route path="/register" element={<Navigate to="/dashboard" replace />} />
+          <Route path="/dashboard" element={<ProtectedDashboard />} />
+          <Route path="/login" element={<Login />} />
+          <Route path="/register" element={<Navigate to="/login" replace />} />
 
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
@@ -69,11 +85,13 @@ function App() {
       <AnimatePresence mode="wait">
         {isLoading && <Preloader key="preloader" />}
       </AnimatePresence>
-      <Router>
-        <SmoothScroll>
-          <AppContent />
-        </SmoothScroll>
-      </Router>
+      <AuthProvider>
+        <Router>
+          <SmoothScroll>
+            <AppContent />
+          </SmoothScroll>
+        </Router>
+      </AuthProvider>
     </>
   );
 }

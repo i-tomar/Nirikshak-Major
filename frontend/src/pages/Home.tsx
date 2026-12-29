@@ -11,8 +11,6 @@ const Home = () => {
     const containerRef = useRef<HTMLElement>(null);
     const [mouse, setMouse] = useState({ x: 0, y: 0 });
     const [searchQuery, setSearchQuery] = useState('');
-    const [searchResult, setSearchResult] = useState<string | null>(null);
-    const [isSearching, setIsSearching] = useState(false);
     
     const { scrollYProgress } = useScroll({
         target: containerRef,
@@ -30,15 +28,7 @@ const Home = () => {
 
     const handleInvestigateSearch = () => {
         if (!searchQuery.trim()) return;
-        setIsSearching(true);
-        setSearchResult(null);
-        setTimeout(() => {
-            setIsSearching(false);
-            setSearchResult(`Query "${searchQuery}" queued for investigation. Navigating to investigation console...`);
-            setTimeout(() => {
-                navigate(`/dashboard?account=${encodeURIComponent(searchQuery)}`);
-            }, 1000);
-        }, 800);
+        navigate(`/dashboard?account=${encodeURIComponent(searchQuery.trim())}`);
     };
 
     const yBackground = useTransform(scrollYProgress, [0, 1], ['0%', '40%']);
@@ -99,7 +89,7 @@ const Home = () => {
                 >
                     <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 mb-8 backdrop-blur-md animate-in fade-in slide-in-from-bottom-2 duration-1000">
                         <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-                        <span className="text-[10px] font-black text-emerald-600 uppercase tracking-[0.2em]">AI Network Core Operational</span>
+                        <span className="text-[10px] font-black text-emerald-600 uppercase tracking-[0.2em]">Offline investigation workspace</span>
                     </div>
 
                     <h1 className="text-6xl md:text-8xl font-black text-black mb-4 leading-tight tracking-tight drop-shadow-sm">
@@ -174,18 +164,12 @@ const Home = () => {
                                 </div>
                                 <button 
                                     onClick={handleInvestigateSearch}
-                                    disabled={isSearching}
+                                    disabled={!searchQuery.trim()}
                                     className="px-10 py-5 bg-[#002A24] text-white rounded-2xl font-black uppercase tracking-widest text-xs hover:bg-black transition-all hover:shadow-[0_10px_30px_rgba(0,0,0,0.15)] flex items-center justify-center min-w-[180px] disabled:opacity-50"
                                 >
-                                    {isSearching ? 'ANALYZING...' : 'INVESTIGATE'}
+                                    INVESTIGATE
                                 </button>
                             </div>
-                            
-                            {searchResult && (
-                                <div className="max-w-2xl mx-auto p-4 bg-emerald-50 border border-emerald-200 rounded-2xl text-emerald-700 text-xs font-bold font-mono animate-in fade-in duration-300">
-                                    {searchResult}
-                                </div>
-                            )}
                         </div>
                     </div>
                 </div>

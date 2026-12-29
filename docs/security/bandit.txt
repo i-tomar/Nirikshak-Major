@@ -1,13 +1,13 @@
 $ D:\NirikshakM\.venv\Scripts\python.exe -m bandit -r app
 exit_code=0
 Working... ---------------------------------------- 100% 0:00:00
-Run started:2026-12-29 21:50:45.703756+00:00
+Run started:2026-12-29 22:48:25.204359+00:00
 
 Test results:
 	No issues identified.
 
 Code scanned:
-	Total lines of code: 9833
+	Total lines of code: 9953
 	Total lines skipped (#nosec): 0
 	Total potential issues skipped due to specifically being disabled (e.g., #nosec BXXX): 0
 

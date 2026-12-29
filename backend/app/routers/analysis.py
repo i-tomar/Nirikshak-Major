@@ -16,6 +16,7 @@ from app.ml.analyzer import (
     run_full_analysis,
 )
 from app.pipeline.storage import has_normalized_data
+from app.routers.datasets import active_dataset_data_source
 from app.security.audit import append_event
 from app.security.auth import Principal, require_roles
 from app.security.rate_limit import consume_rate_limit
@@ -55,7 +56,7 @@ def run_analysis(
         )
     try:
         append_event("analysis.run_started", actor_id=principal.user_id)
-        summary = run_full_analysis()
+        summary = run_full_analysis(data_source=active_dataset_data_source())
         append_event("analysis.run_completed", actor_id=principal.user_id)
         return summary
     except Exception as err:

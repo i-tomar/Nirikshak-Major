@@ -1,8 +1,32 @@
+import { clearAccessToken, getAccessToken } from './auth';
+
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || (import.meta.env.DEV ? 'http://localhost:8000' : window.location.origin);
 
 function getAuthHeaders(): Record<string, string> {
-  const token = localStorage.getItem('nirikshak_token');
+  const token = getAccessToken();
   return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+async function responseError(response: Response): Promise<Error> {
+  const text = await response.text();
+  let message = `Request failed (${response.status})`;
+  try {
+    const body: unknown = JSON.parse(text);
+    if (typeof body === 'object' && body !== null && 'detail' in body) {
+      const detail = (body as { detail?: unknown }).detail;
+      if (typeof detail === 'string') message = detail;
+    }
+  } catch {
+    if (text) message = text;
+  }
+  return Object.assign(new Error(message), { status: response.status });
+}
+
+function handleUnauthorized(response: Response, requestPath: string): void {
+  if (response.status === 401 && requestPath !== '/api/auth/login' && getAccessToken()) {
+    clearAccessToken();
+    window.dispatchEvent(new Event('nirikshak:unauthorized'));
+  }
 }
 
 async function apiGet<T>(path: string): Promise<T> {
@@ -11,10 +35,8 @@ async function apiGet<T>(path: string): Promise<T> {
   });
 
   if (!response.ok) {
-    const text = await response.text();
-    const error = new Error(text || `Request failed: ${response.status}`);
-    (error as { status?: number }).status = response.status;
-    throw error;
+    handleUnauthorized(response, path);
+    throw await responseError(response);
   }
 
   return response.json() as Promise<T>;
@@ -31,10 +53,8 @@ async function apiPost<T>(path: string, body?: unknown): Promise<T> {
   });
 
   if (!response.ok) {
-    const text = await response.text();
-    const error = new Error(text || `Request failed: ${response.status}`);
-    (error as { status?: number }).status = response.status;
-    throw error;
+    handleUnauthorized(response, path);
+    throw await responseError(response);
   }
 
   return response.json() as Promise<T>;
@@ -51,23 +71,17 @@ async function apiUpload<T>(path: string, file: File): Promise<T> {
   });
 
   if (!response.ok) {
-    const text = await response.text();
-    let message = text || `Request failed: ${response.status}`;
-    try {
-      const parsed = JSON.parse(text);
-      if (parsed.detail) message = parsed.detail;
-    } catch {
-      // not JSON
-    }
-    const error = new Error(message);
-    (error as { status?: number }).status = response.status;
-    throw error;
+    handleUnauthorized(response, path);
+    throw await responseError(response);
   }
 
   return response.json() as Promise<T>;
 }
 
 export const api = {
+  login: (username: string, password: string) =>
+    apiPost<LoginResponse>('/api/auth/login', { username, password }),
+  getCurrentUser: () => apiGet<AuthUser>('/api/auth/me'),
   getTransactions: () => apiGet<Array<{ account_id?: string; timestamp?: string; transaction_id?: string }>>('/api/transactions'),
   getModelMetrics: () => apiGet<ModelMetricsResponse>('/api/model/metrics'),
   getModelFeatures: () => apiGet<{ features?: ModelFeatureImportance[] }>('/api/model/features'),
@@ -81,8 +95,18 @@ export const api = {
     if (Array.isArray(result)) return result;
     if (result && Array.isArray(result.alerts)) return result.alerts;
     if (result && Array.isArray((result as { leads?: AlertRecord[] }).leads)) return (result as { leads?: AlertRecord[] }).leads!;
-    return [];
+    throw new Error('Unexpected alert list response shape');
   },
+  listAlerts: (filters: AlertListFilters = {}) => {
+    const params = new URLSearchParams();
+    Object.entries(filters).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== '') params.set(key, String(value));
+    });
+    const query = params.toString();
+    return apiGet<AlertsPageResponse>(`/api/alerts${query ? `?${query}` : ''}`);
+  },
+  getAlertChanges: (alertId: string) =>
+    apiGet<AlertChangeResponse>(`/api/alerts/${encodeURIComponent(alertId)}/changes`),
   
   // Phase 5/6 Bitcoin Graph API
   getGraphStats: () => apiGet<GraphStatsResponse>('/api/graph/stats'),
@@ -115,6 +139,8 @@ export const api = {
     apiGet<AlertDetailResponse>(`/api/alerts/${encodeURIComponent(alertId)}`),
   getWalletInvestigation: (walletId: string, txLimit: number = 50, netLimit: number = 50) =>
     apiGet<WalletInvestigationResponse>(`/api/investigations/${encodeURIComponent(walletId)}?tx_limit=${txLimit}&net_limit=${netLimit}`),
+  expandWallet: (walletId: string, options: SparseExpandRequest = {}) =>
+    apiPost<SparseExpansionResponse>(`/api/investigations/${encodeURIComponent(walletId)}/expand`, options),
 
 
 
@@ -129,7 +155,116 @@ export const api = {
     apiGet<DatasetStatsResponse>('/api/stats'),
   getAnalysisStatus: () =>
     apiGet<AnalysisStatusResponse>('/api/analysis/status'),
+  runAnalysis: () =>
+    apiPost<AnalysisStatusResponse>('/api/analysis/run', {}),
+  getPatternPage: (filters: { type?: string; limit?: number; offset?: number } = {}) => {
+    const params = new URLSearchParams();
+    Object.entries(filters).forEach(([key, value]) => {
+      if (value !== undefined && value !== '') params.set(key, String(value));
+    });
+    const query = params.toString();
+    return apiGet<PatternPageResponse>(`/api/patterns${query ? `?${query}` : ''}`);
+  },
+  getClusterProfiles: () => apiGet<ClusterProfilesResponse>('/api/clusters'),
+  getClusterPage: (clusterId: number, limit = 50, offset = 0) =>
+    apiGet<ClusterDetailResponse>(`/api/clusters/${clusterId}?limit=${limit}&offset=${offset}`),
+  getEntityPage: (limit = 50, offset = 0) =>
+    apiGet<EntityPageResponse>(`/api/clusters/entities?limit=${limit}&offset=${offset}`),
+  getRealDataResults: () => apiGet<RealDataResultsResponse>('/api/model/real-data'),
 };
+
+export interface LoginResponse {
+  access_token: string;
+  token_type: 'bearer';
+  expires_in: number;
+}
+
+export interface AuthUser {
+  user_id: string;
+  username: string;
+  role: 'admin' | 'analyst' | 'viewer';
+  enabled: boolean;
+}
+
+export interface AlertListFilters {
+  limit?: number;
+  offset?: number;
+  min_risk_score?: number;
+  risk_level?: string;
+  pattern?: string;
+}
+
+export interface AlertSummary {
+  alert_id: string;
+  rank: number;
+  wallet_address: string;
+  risk_score: number;
+  confidence: number | null;
+  risk_level: string;
+  anomaly_score: number;
+  anomaly_percentile: number;
+  transaction_count: number;
+  total_volume: number;
+  unique_ip_count: number;
+  unique_country_count: number;
+  primary_reason: string;
+  pattern_name?: string | null;
+  data_source: string | null;
+}
+
+export interface AlertsPageResponse {
+  total_leads: number;
+  filtered_count: number;
+  returned_count: number;
+  limit: number;
+  offset: number;
+  data_source?: string | null;
+  leads: AlertSummary[];
+}
+
+export interface PatternItem {
+  pattern_id: string;
+  pattern_type: string;
+  member_txids: string[];
+  member_addresses: string[];
+  parameters: Record<string, number>;
+  confidence?: number | null;
+  evidence_type: string;
+  chain_length: number | null;
+  total_peeled: number | null;
+}
+
+export interface PatternPageResponse {
+  total: number;
+  limit: number;
+  offset: number;
+  items: PatternItem[];
+}
+
+export interface EntityProfile {
+  entity_cluster_id: string;
+  cluster_size: number;
+  cluster_volume: number;
+  first_seen: string;
+  last_seen: string;
+  dominant_asn: string | null;
+  dominant_country: string | null;
+  time_span_seconds: number;
+  mean_anomaly_score: number | null;
+}
+
+export interface EntityPageResponse {
+  total: number;
+  limit: number;
+  offset: number;
+  items: EntityProfile[];
+}
+
+export interface RealDataResultsResponse {
+  status: 'evaluated' | 'partial' | 'not_evaluated';
+  data_source?: 'real_public';
+  datasets?: Record<string, Record<string, unknown>>;
+}
 
 export interface StorageInfo {
   normalized: boolean;
@@ -142,13 +277,24 @@ export interface StorageInfo {
 
 export interface DatasetUploadResponse {
   filename: string;
+  source_sha256?: string | null;
+  data_source?: string | null;
   detected_format: string;
   total_rows: number;
   valid_rows: number;
   rejected_rows: number;
   validation_status: string;
+  rejected_details?: Array<Record<string, unknown>>;
   pipeline_status: string;
   stage_timings_ms: Record<string, number>;
+  summary?: {
+    total_transactions: number;
+    unique_wallets: number;
+    unique_ips: number;
+    total_btc_volume: number;
+    time_range_start: string;
+    time_range_end: string;
+  } | null;
   analysis_summary?: {
     wallets_analyzed: number;
     anomalies_detected: number;
@@ -169,6 +315,7 @@ export interface DatasetUploadResponse {
 export interface ActiveDatasetStatus {
   has_dataset: boolean;
   filename?: string | null;
+  data_source?: string | null;
   detected_format?: string | null;
   total_transactions: number;
   total_wallets: number;
@@ -183,22 +330,32 @@ export interface ActiveDatasetStatus {
 }
 
 export interface DatasetStatsResponse {
+  status: string;
+  data_source?: string | null;
+  message?: string | null;
   transactions: number;
   wallets: number;
   network_observations: number;
-  storage_format: string;
-  files: Record<string, string>;
+  unique_ips: number;
+  total_btc: number;
+  time_range: { start: string | null; end: string | null };
+  geoip_sources: Record<string, number>;
 }
 
 export interface AnalysisStatusResponse {
+  status?: string;
   has_analysis: boolean;
   analyzed_at?: string | null;
   wallets_analyzed?: number;
   anomalies_detected?: number;
-  high_risk_leads?: number;
   critical_risk_leads?: number;
+  high_risk_leads?: number;
+  medium_risk_leads?: number;
+  low_risk_leads?: number;
   model_type?: string;
   cluster_count?: number;
+  analysis_duration_seconds?: number;
+  output_files?: Record<string, string>;
 }
 
 export interface WalletSummary {
@@ -578,6 +735,7 @@ export interface AlertDetailResponse {
   rank?: number;
   wallet_address: string;
   risk_score: number;
+  confidence: number;
   risk_level: string;
   anomaly_score: number;
   anomaly_percentile?: number;

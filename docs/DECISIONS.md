@@ -127,3 +127,15 @@ Every registered API route is protected through FastAPI dependencies, with `/api
 Login throttling counts failed attempts by hashed direct-client address and by account, with a five-minute lock after five failures. Uploads and benchmark loads are limited to ten per authenticated user/source per minute so the existing six-case ingestion verifier can complete; analysis runs are limited to three per user/source per minute and have one process-local concurrency slot. The request timeout bounds the HTTP response but cannot terminate a synchronous worker thread already running; the running analysis retains its slot until it exits. Multi-worker shared concurrency limits remain deployment hardening work.
 
 There are no case, note, or export endpoints in the current repository. Phase 8 adds and tests a reusable owner/assignment policy and spreadsheet-cell neutralizer, but does not create partial case/export APIs or field-encryption storage. Apply the policy, neutralizer, audit events, and (if notes are stored) Fernet encryption when Phase 10 implements those data objects. The case-IDOR gate is therefore a unit test of the authorization policy, not an end-to-end case API test.
+
+## Phase 9 live frontend decisions
+
+The browser keeps access tokens in JavaScript memory only; it does not persist them in local or session storage. Reloading the page therefore requires another local sign-in, which reduces token persistence at the cost of a repeat login. Live API data is the default dashboard and has no demo fallback; `VITE_DEMO_MODE=true` is the explicit opt-in and displays a visible demo banner.
+
+Uploaded user datasets are labeled `unlabelled_upload`; the built-in benchmark is labeled `synthetic`. The upload manifest carries that source into later analysis runs, and the analyzer does not relabel an uploaded dataset as synthetic merely because a verified synthetic-trained model is available. The UI displays unavailable metrics as unavailable rather than copying sample values.
+
+The Phase 5 verifier's frontend-scope check originally inspected the current dirty worktree, so it rejected all valid Phase 9 frontend work. It now checks the committed `phase-4b-done` to `phase-5-done` delta, preserving the original invariant that Phase 5 itself changed only `frontend/src/lib/api.ts` without blocking later phases.
+
+The live overview reads its high-priority lead count from `/api/analysis/status`, not the active-dataset manifest, because the manifest does not store that derived count. Until an analysis report exists, the UI leaves the value unavailable rather than showing the schema's default zero.
+
+Alert filtering keeps SQL text static and binds all request values. Optional `pattern_name` support is selected from the Parquet schema using separate static query variants, preserving older result files without interpolating SQL fragments; this also keeps Bandit B608 clear.
