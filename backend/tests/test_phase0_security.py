@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 def test_internal_error_uses_request_id(monkeypatch, caplog):
     secret = r"SELECT private_data FROM test_table at C:\private\dataset.csv"
 
-    def fail():
+    def fail(*, data_source=None):
         raise RuntimeError(secret)
 
     monkeypatch.setattr(analysis, "has_normalized_data", lambda: True)

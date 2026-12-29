@@ -1,14 +1,14 @@
-import React from "react";
+import React, { useEffect, useState } from "react";
 import { motion } from "framer-motion";
 import { 
   BarChart3, 
   ShieldAlert, 
-  ShieldCheck, 
-  Network, 
-  Shapes,
+  ShieldCheck,
   Activity
 } from "lucide-react";
 import { AnimatedGradient } from "../ui/animated-gradient-with-svg";
+import { api, ActiveDatasetStatus, DatasetStatsResponse } from "../../lib/api";
+import { useAuth } from "../../auth/useAuth";
 
 interface BentoCardProps {
   title: string;
@@ -94,92 +94,66 @@ const BentoCard: React.FC<BentoCardProps> = ({
 };
 
 const ImpactDashboard: React.FC = () => {
+  const { user } = useAuth();
+  const [stats, setStats] = useState<DatasetStatsResponse | null>(null);
+  const [active, setActive] = useState<ActiveDatasetStatus | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user) return;
+    let activeRequest = true;
+    Promise.allSettled([api.getDatasetStats(), api.getActiveDataset()]).then((results) => {
+      if (!activeRequest) return;
+      const [statsResult, activeResult] = results;
+      if (statsResult.status === "fulfilled") setStats(statsResult.value);
+      if (activeResult.status === "fulfilled") setActive(activeResult.value);
+      if (statsResult.status === "rejected" && activeResult.status === "rejected") {
+        setError("Live metrics are unavailable until the local API can be reached.");
+      }
+    });
+    return () => { activeRequest = false; };
+  }, [user]);
+
+  const source = stats?.data_source ?? active?.data_source ?? "unavailable";
+  const shown = (value: number | undefined) => value === undefined ? "Not evaluated" : value.toLocaleString();
+  const metrics = [
+    { title: "Transactions", value: stats ? shown(stats.transactions) : "Unavailable", subtitle: `Data source: ${source}`, colors: ["#2C33FF", "#1A1453", "#936FAD"], icon: <BarChart3 className="w-6 h-6 text-[#2C33FF]" /> },
+    { title: "Wallets", value: stats ? shown(stats.wallets) : "Unavailable", subtitle: `Data source: ${source}`, colors: ["#00D68F", "#002A24", "#05040B"], icon: <ShieldCheck className="w-6 h-6 text-[#00D68F]" /> },
+    { title: "Network observations", value: stats ? shown(stats.network_observations) : "Unavailable", subtitle: `Data source: ${source}`, colors: ["#2C33FF", "#002A24", "#05040B"], icon: <Activity className="w-6 h-6 text-[#2C33FF]" /> },
+    { title: "High-priority leads", value: active ? shown(active.high_risk_leads) : "Not evaluated", subtitle: `Data source: ${source}`, colors: ["#ea580c", "#FF4F00", "#7B3FE0"], icon: <ShieldAlert className="w-6 h-6 text-[#ea580c]" /> },
+  ];
+
   return (
     <div className="w-full bg-transparent py-24 px-6 md:px-12 max-w-7xl mx-auto">
       <div className="flex flex-col md:flex-row justify-between items-end mb-16 gap-6">
         <div className="max-w-2xl">
           <div className="inline-flex items-center space-x-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/20 mb-6 backdrop-blur-md">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-            <span className="text-[10px] font-black text-emerald-600 uppercase tracking-widest">Investigation Telemetry</span>
+            <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+            <span className="text-[10px] font-black text-emerald-600 uppercase tracking-widest">Local dataset telemetry</span>
           </div>
           <h2 className="text-5xl md:text-6xl font-black text-emerald-600 leading-[0.9] tracking-tight mb-4">
             Analysis Metrics <br />
             <span className="text-slate-600 uppercase text-3xl md:text-4xl">Network Intelligence Suite</span>
           </h2>
           <p className="text-[#FF4F00]/60 font-medium text-lg leading-relaxed">
-            Offline analysis metrics and graph structure coverage across ingested Bitcoin transactions and network observations.
+          Measured counts from the active local dataset. Missing analysis is shown as unavailable rather than estimated.
           </p>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        <div className="md:col-span-2">
+      {error && <p role="status" className="mb-4 text-sm text-slate-600">{error}</p>}
+      <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+        {metrics.map((metric, index) => (
           <BentoCard
-            title="TRANSACTIONS ANALYZED"
-            value="1,250,000+"
-            subtitle="Ingested Bitcoin transaction records and metadata."
-            colors={["#2C33FF", "#1A1453", "#936FAD"]}
-            delay={0.1}
-            icon={<BarChart3 className="w-6 h-6 text-[#2C33FF]" />}
+          key={metric.title}
+          title={metric.title}
+          value={metric.value}
+          subtitle={metric.subtitle}
+          colors={metric.colors}
+          delay={index * 0.1}
+          icon={metric.icon}
           />
-        </div>
-        
-        <BentoCard
-          title="HIGH-RISK LEADS"
-          value="18 LEADS"
-          subtitle="Top prioritized investigative leads requiring manual analyst review."
-          colors={["#ea580c", "#FF4F00", "#7B3FE0"]}
-          delay={0.2}
-          icon={<ShieldAlert className="w-6 h-6 text-[#ea580c]" />}
-        />
-
-        <BentoCard
-          title="WALLETS DISCOVERED"
-          value="84,500+"
-          subtitle="Unique wallet addresses indexed in the multi-layer graph."
-          colors={["#00D68F", "#002A24", "#05040B"]}
-          delay={0.3}
-          icon={<ShieldCheck className="w-6 h-6 text-[#00D68F]" />}
-        />
-
-        <BentoCard
-          title="NETWORK OBSERVATIONS"
-          value="450,000+"
-          subtitle="Associated IP addresses, timing records, and ASN metadata nodes."
-          colors={["#2C33FF", "#002A24", "#05040B"]}
-          delay={0.4}
-          icon={<Activity className="w-6 h-6 text-[#2C33FF]" />}
-        />
-
-        <BentoCard
-          title="ENTITIES IDENTIFIED"
-          value="12,800+"
-          subtitle="Grouped wallet clusters and entity classifications."
-          colors={["#FF4F00", "#7B3FE0", "#05040B"]}
-          delay={0.5}
-          icon={<Network className="w-6 h-6 text-[#FF4F00]" />}
-        />
-        
-        <BentoCard
-          title="ANOMALIES DETECTED"
-          value="340+"
-          subtitle="Behavioral and structural transaction anomalies flagged by ML model."
-          colors={["#00D68F", "#2C33FF", "#0B0B12"]}
-          delay={0.6}
-          icon={<ShieldCheck className="w-6 h-6 text-[#00D68F]" />}
-        />
-        
-        <div className="md:col-span-3">
-          <BentoCard
-            title="GRAPH RELATIONSHIPS"
-            value="Multi-Layer Topology"
-            subtitle="Correlating wallet-to-wallet transactions, wallet-to-IP observations, and geographic clustering in a unified investigation graph."
-            colors={["#2C33FF", "#936FAD", "#05040B"]}
-            delay={0.7}
-            icon={<Shapes className="w-6 h-6 text-[#2C33FF]" />}
-            className="min-h-[280px]"
-          />
-        </div>
+        ))}
       </div>
     </div>
   );

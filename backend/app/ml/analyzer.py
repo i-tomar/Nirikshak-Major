@@ -60,6 +60,7 @@ def run_full_analysis(
     stage_timings: dict[str, float] | None = None,
     stage_peaks: dict[str, float] | None = None,
     peak_reader: Callable[[], float] | None = None,
+    data_source: str | None = None,
 ) -> AnalysisSummary:
     """Compute all outputs before replacing any previously published tables."""
     with ANALYSIS_LOCK, TemporaryDirectory(dir=ANALYSIS_DIR.parent) as tmp:
@@ -152,9 +153,9 @@ def run_full_analysis(
         dna_table = build_dna_table(normalized["transactions"], normalized["correlations"])
         dna_table.write_parquet(Path(tmp) / "wallet_dna.parquet", compression="zstd")
         dataset_hash = file_sha256(normalized["transactions"])
-        data_source = os.environ.get("NIRIKSHAK_DATA_SOURCE", "unlabelled_upload")
-        if model_location:
-            data_source = "synthetic"
+        data_source = data_source or os.environ.get(
+            "NIRIKSHAK_DATA_SOURCE", "unlabelled_upload"
+        )
         run_id = dataset_hash[:16]
         leads = leads.with_columns(
             pl.lit(data_source).alias("data_source"),

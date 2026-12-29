@@ -61,6 +61,12 @@ class AlertItem(BaseModel):
     risk_score: float = Field(
         ..., description="Prioritization risk score (0.0 to 100.0)"
     )
+    confidence: float | None = Field(
+        default=None,
+        ge=0.0,
+        le=1.0,
+        description="Separate evidence and detector confidence, if evaluated",
+    )
     risk_level: str = Field(
         ..., description="Priority tier: 'CRITICAL', 'HIGH', 'MEDIUM', or 'LOW'"
     )
@@ -75,6 +81,8 @@ class AlertItem(BaseModel):
     unique_ip_count: int
     unique_country_count: int
     primary_reason: str
+    pattern_name: str | None = None
+    data_source: str | None = None
 
 
 class AlertsListResponse(BaseModel):
@@ -84,6 +92,9 @@ class AlertsListResponse(BaseModel):
     filtered_count: int
     returned_count: int
     leads: list[AlertItem]
+    limit: int = 50
+    offset: int = 0
+    data_source: str | None = None
 
 
 class AlertProvenance(BaseModel):
@@ -127,6 +138,7 @@ class AlertDetailResponse(BaseModel):
     rank: int
     wallet_address: str
     risk_score: float
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
     risk_level: str
     anomaly_score: float
     anomaly_percentile: float

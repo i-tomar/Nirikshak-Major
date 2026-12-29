@@ -147,6 +147,7 @@ class DatasetUploadResponse(BaseModel):
 
     filename: str
     source_sha256: str | None = None
+    data_source: str | None = None
     geoip_sources: dict[str, int] = Field(default_factory=dict)
     detected_format: str
     total_rows: int
@@ -178,6 +179,7 @@ class ActiveDatasetStatus(BaseModel):
 
     has_dataset: bool
     filename: str | None = None
+    data_source: str | None = None
     geoip_sources: dict[str, int] = Field(default_factory=dict)
     total_transactions: int = 0
     total_wallets: int = 0
@@ -197,6 +199,7 @@ class DatasetStatsResponse(BaseModel):
     """
 
     status: str
+    data_source: str | None = None
     geoip_sources: dict[str, int] = Field(default_factory=dict)
     message: str | None = None
     transactions: int

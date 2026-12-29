@@ -148,8 +148,10 @@ def process_dataset_end_to_end(
     analysis_dict: dict[str, Any] | None = None
     graph_dict: dict[str, Any] | None = None
     pipeline_status = "SUCCESS"
+    data_source: str | None = None
 
     if valid_records and validation_status != "FAILED":
+        data_source = os.environ.get("NIRIKSHAK_DATA_SOURCE", "unlabelled_upload")
         try:
             # Stage 2: Normalization & Parquet Storage
             t_norm = time.perf_counter()
@@ -174,7 +176,7 @@ def process_dataset_end_to_end(
 
             # Stage 3: ML Analysis (Features, Isolation Forest, Risk Scoring, Behavioral Clustering)
             t_ml = time.perf_counter()
-            analysis_summary = run_full_analysis()
+            analysis_summary = run_full_analysis(data_source=data_source)
             ml_ms = round((time.perf_counter() - t_ml) * 1000.0, 2)
             stage_timings["analysis"] = ml_ms
             analysis_dict = {
@@ -211,6 +213,7 @@ def process_dataset_end_to_end(
             manifest_payload = {
                 "has_dataset": True,
                 "filename": filename,
+                "data_source": data_source,
                 "detected_format": detected_format,
                 "total_transactions": len(tables["transactions"]),
                 "total_wallets": len(tables["wallets"]),
@@ -238,6 +241,7 @@ def process_dataset_end_to_end(
 
     return DatasetUploadResponse(
         filename=filename,
+        data_source=data_source,
         detected_format=detected_format,
         total_rows=total_rows,
         valid_rows=len(valid_records),
@@ -254,7 +258,11 @@ def process_dataset_end_to_end(
 
 
 def respond_to_streamed_upload(
-    result: IngestResult, filename: str, detected_format: str, elapsed_ms: float
+    result: IngestResult,
+    filename: str,
+    detected_format: str,
+    elapsed_ms: float,
+    data_source: str = "unlabelled_upload",
 ) -> DatasetUploadResponse:
     """Expose measured data-layer results and run small-dataset analysis."""
     total = int(result["total_rows"])
@@ -268,6 +276,7 @@ def respond_to_streamed_upload(
     if not valid:
         return DatasetUploadResponse(
             filename=filename,
+            data_source=data_source,
             detected_format=detected_format,
             total_rows=total,
             valid_rows=0,
@@ -310,7 +319,7 @@ def respond_to_streamed_upload(
     pipeline_status = "PARTIAL"
     if valid <= 50_000:
         t_ml = time.perf_counter()
-        analysis = run_full_analysis()
+        analysis = run_full_analysis(data_source=data_source)
         stages["analysis_ms"] = round((time.perf_counter() - t_ml) * 1000, 2)
         analysis_dict = {
             "wallets_analyzed": analysis.wallets_analyzed,
@@ -333,6 +342,7 @@ def respond_to_streamed_upload(
     manifest = {
         "has_dataset": True,
         "filename": filename,
+        "data_source": data_source,
         "detected_format": detected_format,
         "total_transactions": valid,
         "total_wallets": int(analytics["wallets"]),
@@ -344,6 +354,7 @@ def respond_to_streamed_upload(
     MANIFEST_FILE.write_text(json.dumps(manifest, indent=2), encoding="utf-8")
     return DatasetUploadResponse(
         filename=filename,
+        data_source=data_source,
         detected_format=detected_format,
         total_rows=total,
         valid_rows=valid,
@@ -361,13 +372,28 @@ def respond_to_streamed_upload(
     )
 
 
+def active_dataset_data_source() -> str:
+    """Return the source label recorded by the local dataset ingestion pipeline."""
+    if not MANIFEST_FILE.is_file():
+        return "unlabelled_upload"
+    try:
+        manifest = json.loads(MANIFEST_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        logging.getLogger(__name__).warning("Could not read dataset source label")
+        return "unlabelled_upload"
+    if not isinstance(manifest, dict):
+        return "unlabelled_upload"
+    source = manifest.get("data_source")
+    return source if isinstance(source, str) and source else "unlabelled_upload"
+
+
 @router.post(
     "/upload", response_model=DatasetUploadResponse, status_code=status.HTTP_200_OK
 )
 async def upload_dataset(
     request: Request,
     file: Annotated[
-        UploadFile, File(description="Bitcoin transaction dataset (.csv or .json)")
+        UploadFile, File(description="Bitcoin transaction dataset (.csv, .json, or .xml)")
     ],
     principal: Annotated[Principal, Depends(require_roles("analyst", "admin"))],
 ):
@@ -505,7 +531,9 @@ def load_benchmark_dataset(
         actor_id=principal.user_id,
         target_ref=result["source_sha256"],
     )
-    return respond_to_streamed_upload(result, target_csv.name, "csv", elapsed_ms)
+    return respond_to_streamed_upload(
+        result, target_csv.name, "csv", elapsed_ms, data_source="synthetic"
+    )
 
 
 @router.get(

@@ -7,8 +7,9 @@ Endpoints:
 """
 
 import json
+import math
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import duckdb
 import polars as pl
@@ -27,6 +28,12 @@ from fastapi import APIRouter, HTTPException, Query, status
 router = APIRouter()
 
 
+def _optional_text(value: Any) -> str | None:
+    if value is None or (isinstance(value, float) and math.isnan(value)):
+        return None
+    return str(value)
+
+
 @router.get("", response_model=AlertsListResponse, status_code=status.HTTP_200_OK)
 def list_alerts(
     limit: int = Query(
@@ -38,6 +45,9 @@ def list_alerts(
     risk_level: str | None = Query(
         None, description="Filter by risk tier: CRITICAL, HIGH, MEDIUM, LOW"
     ),
+    offset: int = Query(0, ge=0, le=1_000_000),
+    pattern: Literal["peeling", "coinjoin", "fanin", "fanout", "multihop", "burst"]
+    | None = None,
 ):
     """
     Retrieve ranked investigative leads sorted deterministically by risk score and anomaly score.
@@ -48,36 +58,71 @@ def list_alerts(
             filtered_count=0,
             returned_count=0,
             leads=[],
+            limit=limit,
+            offset=offset,
         )
 
     leads_path = get_analysis_paths()["leads"].resolve().as_posix()
+    available_columns = set(pl.scan_parquet(leads_path).collect_schema().names())
+    has_pattern = "pattern_name" in available_columns
+    has_data_source = "data_source" in available_columns
     tier = risk_level.strip().upper() if risk_level else None
-    query_args = [leads_path, min_risk_score, tier, tier]
+    base_args = [leads_path, min_risk_score, tier, tier]
     with duckdb.connect() as con:
         total_leads_row = con.execute(
             "SELECT COUNT(*) FROM read_parquet(?)", [leads_path]
         ).fetchone()
         total_leads = int(total_leads_row[0]) if total_leads_row else 0
-        filtered_count_row = con.execute(
-            """SELECT COUNT(*) FROM read_parquet(?)
-               WHERE risk_score >= ? AND (? IS NULL OR upper(risk_level) = ?)""",
-            query_args,
-        ).fetchone()
+        if has_pattern:
+            filtered_count_row = con.execute(
+                """SELECT COUNT(*) FROM read_parquet(?)
+                   WHERE risk_score >= ? AND (? IS NULL OR upper(risk_level) = ?)
+                     AND (? IS NULL OR pattern_name = ?)""",
+                [*base_args, pattern, pattern],
+            ).fetchone()
+            df_results = con.execute(
+                """SELECT *, total_input_amount + total_output_amount AS total_volume
+                   FROM read_parquet(?)
+                   WHERE risk_score >= ? AND (? IS NULL OR upper(risk_level) = ?)
+                     AND (? IS NULL OR pattern_name = ?)
+                   ORDER BY rank LIMIT ? OFFSET ?""",
+                [*base_args, pattern, pattern, limit, offset],
+            ).fetch_df()
+        elif pattern is None:
+            filtered_count_row = con.execute(
+                """SELECT COUNT(*) FROM read_parquet(?)
+                   WHERE risk_score >= ? AND (? IS NULL OR upper(risk_level) = ?)""",
+                base_args,
+            ).fetchone()
+            df_results = con.execute(
+                """SELECT *, total_input_amount + total_output_amount AS total_volume
+                   FROM read_parquet(?)
+                   WHERE risk_score >= ? AND (? IS NULL OR upper(risk_level) = ?)
+                   ORDER BY rank LIMIT ? OFFSET ?""",
+                [*base_args, limit, offset],
+            ).fetch_df()
+        else:
+            filtered_count_row = None
+            df_results = con.execute(
+                "SELECT * FROM read_parquet(?) WHERE FALSE", [leads_path]
+            ).fetch_df()
         filtered_count = int(filtered_count_row[0]) if filtered_count_row else 0
-        df_results = con.execute(
-            """SELECT alert_id, rank, wallet_address, risk_score, risk_level,
-                      anomaly_score, anomaly_percentile, transaction_count,
-                      total_input_amount + total_output_amount AS total_volume,
-                      unique_ip_count, unique_country_count, reasons_json
-               FROM read_parquet(?)
-               WHERE risk_score >= ? AND (? IS NULL OR upper(risk_level) = ?)
-               ORDER BY rank LIMIT ?""",
-            [*query_args, limit],
-        ).fetch_df()
+        sources = (
+            con.execute(
+                """SELECT DISTINCT data_source FROM read_parquet(?)
+                   WHERE data_source IS NOT NULL ORDER BY data_source""",
+                [leads_path],
+            ).fetchall()
+            if has_data_source
+            else []
+        )
 
     items: list[AlertItem] = []
     for _, r in df_results.iterrows():
         reasons_list = json.loads(r["reasons_json"]) if r["reasons_json"] else []
+        confidence = r.get("confidence")
+        pattern_name = r.get("pattern_name")
+        data_source = r.get("data_source")
         primary_reason = (
             reasons_list[0]["explanation"]
             if reasons_list
@@ -90,6 +135,11 @@ def list_alerts(
                 rank=int(r["rank"]),
                 wallet_address=str(r["wallet_address"]),
                 risk_score=float(r["risk_score"]),
+                confidence=(
+                    float(confidence)
+                    if confidence is not None and math.isfinite(float(confidence))
+                    else None
+                ),
                 risk_level=str(r["risk_level"]),
                 anomaly_score=float(r["anomaly_score"]),
                 anomaly_percentile=float(r["anomaly_percentile"]),
@@ -98,6 +148,8 @@ def list_alerts(
                 unique_ip_count=int(r["unique_ip_count"]),
                 unique_country_count=int(r["unique_country_count"]),
                 primary_reason=primary_reason,
+                pattern_name=_optional_text(pattern_name),
+                data_source=_optional_text(data_source),
             )
         )
 
@@ -106,6 +158,13 @@ def list_alerts(
         filtered_count=filtered_count,
         returned_count=len(items),
         leads=items,
+        limit=limit,
+        offset=offset,
+        data_source=(
+            str(sources[0][0])
+            if len(sources) == 1 and sources[0][0]
+            else "mixed" if sources else None
+        ),
     )
 
 
@@ -205,6 +264,9 @@ def get_alert_detail(alert_id: str):
         rank=int(r["rank"]),
         wallet_address=str(r["wallet_address"]),
         risk_score=float(r["risk_score"]),
+        confidence=(
+            float(r["confidence"]) if r.get("confidence") is not None else None
+        ),
         risk_level=str(r["risk_level"]),
         anomaly_score=float(r["anomaly_score"]),
         anomaly_percentile=float(r["anomaly_percentile"]),
