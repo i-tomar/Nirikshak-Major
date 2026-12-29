@@ -1,0 +1,3 @@
+$ D:\NirikshakM\.venv\Scripts\python.exe -m pip_audit --ignore-vuln CVE-2026-137940
+exit_code=0
+No known vulnerabilities found, 1 ignored

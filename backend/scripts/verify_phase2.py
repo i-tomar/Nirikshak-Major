@@ -19,6 +19,7 @@ Verifies:
 4. Live HTTP verification against active uvicorn server (http://127.0.0.1:8000).
 """
 
+import os
 import sys
 from pathlib import Path
 
@@ -27,13 +28,12 @@ backend_dir = Path(__file__).resolve().parent.parent
 if str(backend_dir) not in sys.path:
     sys.path.insert(0, str(backend_dir))
 
-from fastapi.testclient import TestClient
-from app.main import app
 import httpx
+from scripts.verification_auth import authenticated_client
 
 
 def test_in_process():
-    client = TestClient(app)
+    client = authenticated_client()
     data_dir = backend_dir / "data"
     csv_file = data_dir / "demo_transactions.csv"
     json_file = data_dir / "demo_transactions.json"
@@ -154,13 +154,21 @@ def test_in_process():
 
 def test_live_server(base_url: str = "http://127.0.0.1:8000"):
     print(f"\n[Test 7] Testing LIVE uvicorn server at {base_url}...")
+    token = os.environ.get("NIRIKSHAK_VERIFY_TOKEN")
+    if not token:
+        print("   [WARN] Set NIRIKSHAK_VERIFY_TOKEN to test authenticated live uploads.")
+        return False
     data_dir = backend_dir / "data"
     csv_file = data_dir / "demo_transactions.csv"
     
     try:
-        with httpx.Client(base_url=base_url, timeout=30.0) as http_client:
+        with httpx.Client(
+            base_url=base_url,
+            timeout=30.0,
+            headers={"Authorization": f"Bearer {token}"},
+        ) as http_client:
             # Check health
-            health = http_client.get("/health")
+            health = http_client.get("/api/health")
             if health.status_code != 200:
                 print(f"   [WARN] Server health check returned {health.status_code}")
                 return False
@@ -183,7 +191,7 @@ def test_live_server(base_url: str = "http://127.0.0.1:8000"):
             assert data["valid_rows"] == 5000
             print("   [PASS] Live uvicorn server upload verification passed!")
             return True
-    except Exception as err:
+    except (httpx.HTTPError, OSError) as err:
         print(f"   [WARN] Could not test live server (is uvicorn running?): {err}")
         return False
 
