@@ -12,6 +12,7 @@ Endpoints:
 from typing import Any
 
 from app.graph.builder import get_graph_stats, load_or_build_graph
+from app.graph.large import LargeGraph
 from app.graph.queries import (
     find_shortest_path,
     get_entity_details,
@@ -48,7 +49,7 @@ def get_demo_root():
                     addr = str(row.get("wallet_address", ""))
                     node_id = f"wallet:{addr}"
                     if graph.has_node(node_id):
-                        node_data = graph.nodes[node_id]
+                        node_data = graph.node(node_id) if isinstance(graph, LargeGraph) else graph.nodes[node_id]
                         return {
                             "entity_id": node_id,
                             "type": "wallet",
@@ -68,6 +69,8 @@ def get_demo_root():
                         }
 
         # Fallback: find first wallet node with degree > 0
+        if isinstance(graph, LargeGraph):
+            raise HTTPException(status_code=404, detail="No connected lead found")
         for n, d in graph.nodes(data=True):
             if d.get("type") == "wallet" and graph.degree(n) > 0:
                 return {

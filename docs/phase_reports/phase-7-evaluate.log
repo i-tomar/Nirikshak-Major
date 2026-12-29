@@ -1,0 +1,31 @@
++ D:\NirikshakM\.venv\Scripts\python.exe scripts/evaluate.py
+normal seed=41 test_positives=320 reused=complete_cache
+normal seed=42 test_positives=267 reused=complete_cache
+normal seed=43 test_positives=327 reused=complete_cache
+normal seed=44 test_positives=439 seconds=1006.098
+normal seed=45 test_positives=370 seconds=473.827
+sparse seed=41 test_positives=837 seconds=150.417
+sparse seed=42 test_positives=812 seconds=158.057
+sparse seed=43 test_positives=838 seconds=200.907
+sparse seed=44 test_positives=920 seconds=378.566
+sparse seed=45 test_positives=920 seconds=760.323
+adversarial seed=41 test_positives=400 seconds=653.465
+adversarial seed=42 test_positives=396 seconds=442.823
+adversarial seed=43 test_positives=305 seconds=431.106
+adversarial seed=44 test_positives=369 seconds=489.807
+adversarial seed=45 test_positives=379 seconds=513.149
+normal seed=41 test_positives=320 seconds=683.901
++ docker compose build backend
+ Image nirikshak-backend:latest Building 
+open C:\Users\ishan singh tomar\.docker\buildx\.lock: Access is denied.
+
+Traceback (most recent call last):
+  File "D:\NirikshakM\scripts\tasks.py", line 211, in <module>
+    main()
+  File "D:\NirikshakM\scripts\tasks.py", line 81, in main
+    run("docker", "compose", "build", "backend")
+  File "D:\NirikshakM\scripts\tasks.py", line 30, in run
+    subprocess.run(command, cwd=cwd, check=True, env={**os.environ, "PYTHONUTF8": "1"})
+  File "C:\Users\ishan singh tomar\AppData\Roaming\uv\python\cpython-3.11-windows-x86_64-none\Lib\subprocess.py", line 571, in run
+    raise CalledProcessError(retcode, process.args,
+subprocess.CalledProcessError: Command '['docker', 'compose', 'build', 'backend']' returned non-zero exit status 1.

@@ -343,6 +343,9 @@ def get_wallet_investigation(
 
         graph = load_or_build_graph()
         node_id = f"wallet:{clean_id}"
+        from app.graph.large import LargeGraph
+        if isinstance(graph, LargeGraph):
+            graph, _ = graph.local_graph(node_id, 3, 500)
 
         if graph.has_node(node_id):
             undirected = graph.to_undirected(as_view=True)

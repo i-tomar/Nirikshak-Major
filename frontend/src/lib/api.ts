@@ -288,6 +288,34 @@ export interface ModelFeatureImportance {
 }
 
 export interface ModelMetricsResponse {
+  status?: 'evaluated' | 'not_evaluated';
+  data_source?: 'synthetic';
+  methodology?: string;
+  profiles?: Record<string, {
+    data_source: 'synthetic';
+    seeds: Array<{
+      data_source: 'synthetic'; seed: number; n_transactions: number;
+      test_positive_count: number;
+      tables: Record<string, {
+        data_source: 'synthetic'; test_wallet_count: number; test_positive_count: number;
+        metrics: Record<string, { value: number | null; ci95: [number, number] | null }>;
+        calibration_bins?: Array<{
+          lower: number; upper: number; count: number;
+          mean_probability: number | null; mean_probability_ci95: [number, number] | null;
+          observed_fraction: number | null; observed_fraction_ci95: [number, number] | null;
+        }>;
+        validation_threshold?: number | null;
+      }>;
+    }>;
+    mean_spread: Record<string, Record<string, number | null>>;
+  }>;
+  sparse?: Record<string, unknown>;
+  adversarial_transfer?: Record<string, unknown>;
+  label_shuffle?: Record<string, unknown>;
+  expansion_efficiency?: Record<string, unknown>;
+  reproducibility?: Record<string, unknown>;
+  scale?: Record<string, unknown>;
+  real_public?: Record<string, unknown>;
   model_name?: string;
   model_version?: string;
   accuracy?: number;

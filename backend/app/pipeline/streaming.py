@@ -178,6 +178,7 @@ def ingest_file(
     source: str | Path,
     storage_dir: str | Path | None = None,
     source_name: str | None = None,
+    *, build_correlation: bool = True,
 ) -> IngestResult:
     """Ingest CSV, JSON array/wrapper, NDJSON or XML with bounded Python memory."""
     path = Path(source)
@@ -331,11 +332,13 @@ def ingest_file(
         if counts is None:
             raise RuntimeError("Ingestion count unavailable")
         connection.close()
-        if int(counts[1]) > 0:
+        if int(counts[1]) > 0 and build_correlation:
             from app.pipeline.correlation import build_correlations
 
             build_correlations(paths["transactions"].parent)
-        selected = paths if int(counts[1]) > 0 else {"rejected": paths["rejected"]}
+        selected = ({name: value for name, value in paths.items()
+                     if build_correlation or name != "correlations"}
+                    if int(counts[1]) > 0 else {"rejected": paths["rejected"]})
         for name, staged_path in selected.items():
             staged_path.replace(target_paths[name])
         return {

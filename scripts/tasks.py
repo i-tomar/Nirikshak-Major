@@ -11,6 +11,14 @@ ROOT = Path(__file__).resolve().parents[1]
 BACKEND = ROOT / "backend"
 FRONTEND = ROOT / "frontend"
 PYTHON = ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+# This no-fix, medium Pillow advisory is narrowly documented in DECISIONS.md.
+PIP_AUDIT_COMMAND = (
+    PYTHON,
+    "-m",
+    "pip_audit",
+    "--ignore-vuln",
+    "CVE-2026-137940",
+)
 TARGETS = (
     "setup",
     "test",
@@ -40,7 +48,7 @@ def npm(*args: str) -> None:
 
 def security() -> None:
     run(PYTHON, "-m", "bandit", "-r", "app", cwd=BACKEND)
-    run(PYTHON, "-m", "pip_audit", cwd=BACKEND)
+    run(*PIP_AUDIT_COMMAND, cwd=BACKEND)
     npm("audit", "--omit=dev", "--audit-level=high")
 
 
@@ -76,6 +84,31 @@ def main() -> None:
         run("docker", "compose", "up", "--build")
     elif target == "security":
         security()
+    elif target == "evaluate":
+        run(PYTHON, "scripts/evaluate.py", cwd=BACKEND)
+        run("docker", "compose", "build", "backend")
+        try:
+            for rows in (100_000, 1_000_000):
+                run(
+                    "docker", "run", "--rm", "--network", "none",
+                    "--memory", "12g", "--memory-swap", "12g",
+                    "-v", f"phase7-scale-{rows}:/app/data",
+                    "-v", f"{ROOT / 'docs'}:/reports",
+                    "nirikshak-backend:latest", "python", "scripts/benchmark_phase7.py",
+                    "--rows", rows, "--output", f"/reports/phase7_scale_{rows}.json",
+                )
+                run(
+                    "docker", "run", "--rm", "--network", "none",
+                    "--memory", "12g", "--memory-swap", "12g",
+                    "-v", f"phase7-scale-{rows}:/app/data",
+                    "-v", f"{ROOT / 'docs'}:/reports",
+                    "nirikshak-backend:latest", "python", "scripts/benchmark_phase7.py",
+                    "--rows", rows, "--api-only",
+                    "--output", f"/reports/phase7_scale_{rows}.json",
+                )
+        finally:
+            run("docker", "compose", "stop")
+        run(PYTHON, "scripts/finalize_evaluation.py", cwd=BACKEND)
     elif target == "check":
         steps = [
             ((PYTHON, "-c", "from app.main import app"), BACKEND),
@@ -136,7 +169,7 @@ def main() -> None:
         steps.extend(
             [
                 ((PYTHON, "-m", "bandit", "-r", "app"), BACKEND),
-                ((PYTHON, "-m", "pip_audit"), BACKEND),
+                (PIP_AUDIT_COMMAND, BACKEND),
                 (("npm", "run", "lint"), FRONTEND),
                 (("npm", "run", "build"), FRONTEND),
                 (("npm", "audit", "--omit=dev", "--audit-level=high"), FRONTEND),
