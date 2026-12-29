@@ -8,7 +8,6 @@ from typing import Any
 
 import duckdb
 import networkx as nx  # type: ignore[import-untyped]
-
 from app.pipeline.storage import get_parquet_paths
 from app.schemas.graph import GraphSearchResponse, SearchResultItem
 

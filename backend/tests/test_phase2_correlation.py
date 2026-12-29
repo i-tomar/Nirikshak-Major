@@ -4,14 +4,13 @@ import json
 from pathlib import Path
 
 import polars as pl
-from fastapi.testclient import TestClient
-
 from app.graph.builder import build_investigation_graph
 from app.graph.large import LargeGraph
 from app.main import app
 from app.pipeline.correlation import build_correlations
 from app.pipeline.storage import get_parquet_paths
 from app.pipeline.streaming import ingest_file
+from fastapi.testclient import TestClient
 
 
 def _tables(root: Path) -> dict[str, Path]:
