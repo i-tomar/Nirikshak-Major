@@ -1,0 +1,95 @@
+{
+  "analysis_bytes": 17839810,
+  "api_latencies": {
+    "alert_detail": {
+      "calls": 200,
+      "median_ms": 82.06681249998837,
+      "p95_ms": 133.70806124995045
+    },
+    "alerts_list": {
+      "calls": 200,
+      "median_ms": 34.81079300001966,
+      "p95_ms": 44.6588516499844
+    },
+    "correlations": {
+      "calls": 200,
+      "median_ms": 60.011518499948124,
+      "p95_ms": 70.86615090001942
+    },
+    "expansion": {
+      "calls": 200,
+      "median_ms": 241.0402264999334,
+      "p95_ms": 277.95419964999155
+    },
+    "graph_subgraph_150": {
+      "calls": 200,
+      "median_ms": 217.05824949998487,
+      "p95_ms": 300.7730065999226
+    }
+  },
+  "benchmark_labels": "arbitrary_hash_throughput_only",
+  "container_peak_mib": 4298.9921875,
+  "cumulative_process_peaks_mib": {
+    "analysis_cumulative_process_mib": 1676.75390625,
+    "correlation_cumulative_process_mib": 1223.08984375,
+    "graph_cumulative_process_mib": 3506.69140625,
+    "ingest_cumulative_process_mib": 713.328125,
+    "training_cumulative_process_mib": 1223.08984375
+  },
+  "data_source": "synthetic",
+  "expansion_efficiency": {
+    "dense": {
+      "counterfactual_removals": 38,
+      "data_source": "synthetic",
+      "efficiency": 1.0,
+      "fragile_wallet_count": 19,
+      "fresh_process_peak_mib": 3506.69140625,
+      "maximum_naive_two_hop_nodes": 1000,
+      "minimum_naive_two_hop_nodes": 501,
+      "naive_two_hop_nodes": 10519,
+      "nodes_inspected": 38,
+      "seconds_per_wallet": 0.0002666300999976556,
+      "set": "dense",
+      "sufficiency_skipped_wallet_count": 0,
+      "useful_evidence_items_found": 38,
+      "wallet_count": 20
+    },
+    "sparse": {
+      "counterfactual_removals": 1000,
+      "data_source": "synthetic",
+      "efficiency": 1.0,
+      "fragile_wallet_count": 0,
+      "fresh_process_peak_mib": 3506.69140625,
+      "maximum_naive_two_hop_nodes": 1,
+      "minimum_naive_two_hop_nodes": 1,
+      "naive_two_hop_nodes": 1000,
+      "nodes_inspected": 1000,
+      "seconds_per_wallet": 5.524378699999488e-05,
+      "set": "sparse",
+      "sufficiency_skipped_wallet_count": 0,
+      "useful_evidence_items_found": 1000,
+      "wallet_count": 1000
+    }
+  },
+  "graph_bytes": 419438096,
+  "graph_nodes": 299254,
+  "normalized_bytes": 32570325,
+  "rows": 100000,
+  "runtime": "Docker Linux, network disabled",
+  "source_bytes": 20552892,
+  "stages_seconds": {
+    "clustering": 0.2696219450000399,
+    "correlation": 3.290915582999901,
+    "explanation_and_evidence_top_k": 2.120591881999985,
+    "features": 0.717114950999985,
+    "graph_build": 20.440267404999986,
+    "ingest": 1.1883102110000436,
+    "patterns": 0.6958454069999789,
+    "publication_and_behavioral_groups": 2.239702115,
+    "scoring": 1.2580844569999954,
+    "source_generation": 1.4298847030000843,
+    "training_preparation": 1.8107816320000438,
+    "training_throughput_only": 1.0626893149999432
+  },
+  "wallets": 199001
+}
