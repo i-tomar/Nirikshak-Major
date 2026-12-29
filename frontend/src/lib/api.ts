@@ -60,6 +60,28 @@ async function apiPost<T>(path: string, body?: unknown): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+async function apiDownload(path: string): Promise<{
+  blob: Blob;
+  sha256: string | null;
+  snapshotSha256: string | null;
+}> {
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    method: 'POST',
+    headers: getAuthHeaders(),
+  });
+
+  if (!response.ok) {
+    handleUnauthorized(response, path);
+    throw await responseError(response);
+  }
+
+  return {
+    blob: await response.blob(),
+    sha256: response.headers.get('X-Content-SHA256'),
+    snapshotSha256: response.headers.get('X-Case-Snapshot-SHA256'),
+  };
+}
+
 async function apiUpload<T>(path: string, file: File): Promise<T> {
   const formData = new FormData();
   formData.append('file', file);
@@ -171,6 +193,56 @@ export const api = {
   getEntityPage: (limit = 50, offset = 0) =>
     apiGet<EntityPageResponse>(`/api/clusters/entities?limit=${limit}&offset=${offset}`),
   getRealDataResults: () => apiGet<RealDataResultsResponse>('/api/model/real-data'),
+  listCases: (limit = 50, offset = 0) =>
+    apiGet<CasePage>(`/api/cases?limit=${limit}&offset=${offset}`),
+  getCase: (caseId: string) =>
+    apiGet<CaseDetail>(`/api/cases/${encodeURIComponent(caseId)}`),
+  createCase: (payload: {
+    title: string;
+    description?: string;
+    alert_id: string;
+    assigned_user_ids?: string[];
+  }) => apiPost<CaseDetail>('/api/cases', payload),
+  updateCase: (caseId: string, payload: { title?: string; description?: string }) =>
+    fetch(`${API_BASE_URL}/api/cases/${encodeURIComponent(caseId)}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', ...getAuthHeaders() },
+      body: JSON.stringify(payload),
+    }).then(async (response) => {
+      if (!response.ok) {
+        handleUnauthorized(response, `/api/cases/${caseId}`);
+        throw await responseError(response);
+      }
+      return response.json() as Promise<CaseDetail>;
+    }),
+  deleteCase: async (caseId: string) => {
+    const path = `/api/cases/${encodeURIComponent(caseId)}`;
+    const response = await fetch(`${API_BASE_URL}${path}`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+    });
+    if (!response.ok) {
+      handleUnauthorized(response, path);
+      throw await responseError(response);
+    }
+  },
+  pinCaseLead: (caseId: string, alertId: string) =>
+    apiPost<CaseLeadSnapshot>(
+      `/api/cases/${encodeURIComponent(caseId)}/leads`,
+      { alert_id: alertId },
+    ),
+  addCaseNote: (caseId: string, body: string) =>
+    apiPost<CaseNote>(`/api/cases/${encodeURIComponent(caseId)}/notes`, { body }),
+  addCaseDecision: (
+    caseId: string,
+    decision: CaseDecision['decision'],
+    leadId?: string,
+    body = '',
+  ) => apiPost<CaseDecision>(`/api/cases/${encodeURIComponent(caseId)}/decisions`, {
+    decision, lead_id: leadId || null, body,
+  }),
+  exportCase: (caseId: string) =>
+    apiDownload(`/api/cases/${encodeURIComponent(caseId)}/export`),
 };
 
 export interface LoginResponse {
@@ -264,6 +336,69 @@ export interface RealDataResultsResponse {
   status: 'evaluated' | 'partial' | 'not_evaluated';
   data_source?: 'real_public';
   datasets?: Record<string, Record<string, unknown>>;
+}
+
+export interface CaseSnapshot {
+  dataset_sha256: string;
+  parser_version: string;
+  model_version: string;
+  model_file_sha256?: string | null;
+  rule_versions: string[];
+  run_id: string;
+  run_at: string;
+  data_source: string;
+}
+
+export interface CaseLeadSnapshot {
+  lead_id: string;
+  alert_id: string;
+  wallet_address: string;
+  snapshot_sha256: string;
+  detail: AlertDetailResponse;
+  added_by: string;
+  created_at: string;
+}
+
+export interface CaseNote {
+  note_id: string;
+  author_id: string;
+  body: string;
+  created_at: string;
+}
+
+export interface CaseDecision {
+  decision_id: string;
+  lead_id: string | null;
+  actor_id: string;
+  decision: 'confirm' | 'reject' | 'annotate';
+  body: string;
+  created_at: string;
+}
+
+export interface CaseSummary {
+  case_id: string;
+  title: string;
+  description: string;
+  owner_id: string;
+  assigned_user_ids: string[];
+  snapshot: CaseSnapshot;
+  snapshot_sha256: string;
+  created_at: string;
+  updated_at: string;
+  lead_count: number;
+  note_count: number;
+  decision_count: number;
+}
+
+export interface CaseDetail extends CaseSummary {
+  leads: CaseLeadSnapshot[];
+  notes: CaseNote[];
+  decisions: CaseDecision[];
+}
+
+export interface CasePage {
+  total: number;
+  cases: CaseSummary[];
 }
 
 export interface StorageInfo {

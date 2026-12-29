@@ -139,3 +139,31 @@ The Phase 5 verifier's frontend-scope check originally inspected the current dir
 The live overview reads its high-priority lead count from `/api/analysis/status`, not the active-dataset manifest, because the manifest does not store that derived count. Until an analysis report exists, the UI leaves the value unavailable rather than showing the schema's default zero.
 
 Alert filtering keeps SQL text static and binds all request values. Optional `pattern_name` support is selected from the Parquet schema using separate static query variants, preserving older result files without interpolating SQL fragments; this also keeps Bandit B608 clear.
+
+## Phase 10 case-management choices
+
+A case is created from a saved alert and pins that alert in the same transaction.
+Its immutable provenance is copied from the alert's saved provenance, not from
+request fields or a guessed active-dataset manifest. Additional pinned alerts
+must match the original dataset, parser, model, rule, run, and source snapshot;
+mixing analysis runs would make later review ambiguous. Snapshot and pinned-lead
+JSON are canonicalized and SHA-256 checked when read, and SQLite triggers reject
+API-level edits to snapshots, notes, decisions, and export records.
+
+Case deletion is a soft archive: `DELETE /api/cases/{id}` hides a case from
+normal reads while retaining its lead snapshots, annotations, export digests,
+and append-only audit history. This favors investigation traceability over
+physical deletion; no restore endpoint is provided. Case list/detail access and
+mutations append metadata-only audit events. Notes and decisions are not used
+by analysis or training; they are retained only for potential later evaluation.
+
+PDFs are generated on demand and streamed rather than persisted as files. The
+database stores the PDF SHA-256, while the PDF itself includes the immutable
+case-snapshot digest. ReportLab's document template supplies its default
+`invariant` option to custom canvases, so the canvas factory explicitly
+overrides that option to make repeated exports of unchanged case data byte-for-
+byte stable. Formula-leading text is neutralized and user text is HTML-escaped
+before PDF paragraph rendering. The SQLite directory and database request
+restrictive POSIX permissions where supported; Windows may ignore `chmod`.
+Field-level encryption is not enabled, so the host/container storage remains
+within the local deployment trust boundary.
